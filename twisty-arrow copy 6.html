@@ -1,0 +1,3025 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>🏹 Twisty Arrow</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #fff5ec;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        canvas { display: block; touch-action: none; cursor: pointer; }
+        #ui {
+            position: fixed;
+            top: 0; left: 0; right: 0;
+            padding: 16px 24px;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            pointer-events: none;
+            z-index: 10;
+        }
+        .ui-box {
+            background: rgba(255, 255, 255, 0.82);
+            border: 1.5px solid rgba(230, 130, 60, 0.30);
+            border-radius: 14px;
+            padding: 8px 18px;
+            text-align: center;
+            backdrop-filter: blur(8px);
+            min-width: 70px;
+            box-shadow: 0 3px 14px rgba(200, 100, 30, 0.10);
+        }
+        .ui-label {
+            font-size: 0.55rem;
+            letter-spacing: 2.5px;
+            text-transform: uppercase;
+            color: #d07030;
+            opacity: 0.85;
+            margin-bottom: 2px;
+        }
+        .ui-value {
+            font-size: 1.4rem;
+            font-weight: 800;
+            color: #8b3a10;
+            line-height: 1;
+        }
+    </style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui">
+    <div class="ui-box">
+        <div class="ui-label">Level</div>
+        <div class="ui-value" id="lvlDisplay">1</div>
+    </div>
+    <div class="ui-box">
+        <div class="ui-label">Score</div>
+        <div class="ui-value" id="scoreDisplay">0</div>
+    </div>
+    <div class="ui-box">
+        <div class="ui-label">Best</div>
+        <div class="ui-value" id="bestDisplay">0</div>
+    </div>
+</div>
+
+<script>
+// ════════════════════════════════════════════════════════════
+//  CANVAS SETUP
+// ════════════════════════════════════════════════════════════
+const canvas = document.getElementById('c');
+const ctx    = canvas.getContext('2d');
+
+function resize() {
+    canvas.width  = window.innerWidth;
+    canvas.height = window.innerHeight;
+}
+resize();
+window.addEventListener('resize', resize);
+
+// ════════════════════════════════════════════════════════════
+//  SEEDED RANDOM  (deterministic zones/obstacles per level)
+// ════════════════════════════════════════════════════════════
+function seededRandom(seed) {
+    let s = seed % 2147483647;
+    if (s <= 0) s += 2147483646;
+    return function() {
+        s = (s * 16807) % 2147483647;
+        return (s - 1) / 2147483646;
+    };
+}
+
+// ════════════════════════════════════════════════════════════
+//  FEATURE INTRODUCTION LEVELS
+// ════════════════════════════════════════════════════════════
+const FEATURE_INTRO = {
+    speedChange:    6,
+    obstacleArrows: 8,
+    reverseSpin:   10,
+    shrinkWheel:   12,
+    bonusZones:    15,
+    timePressure:  18,
+};
+
+const FEATURE_TUTORIALS = {
+    6:  { icon: '⚡', title: 'Speed Shift!',     desc: 'The wheel now changes speed\nmid-level! Stay focused.' },
+    8:  { icon: '🏹', title: 'Watch Out!',       desc: 'Some arrows are already on\nthe wheel! Avoid them.' },
+    10: { icon: '🔄', title: 'Reverse Spin!',    desc: 'The wheel switches direction\nmid-level! Adapt quickly.' },
+    12: { icon: '🔍', title: 'Shrinking Wheel!', desc: 'The wheel is getting smaller!\nPrecision matters more.' },
+    15: { icon: '🎨', title: 'Bonus Zones!',     desc: 'Hit GREEN zones for bonus pts!\nRED zones cost an extra arrow.' },
+    18: { icon: '⏱️', title: 'Time Pressure!',   desc: 'A countdown timer appears!\nFinish before time runs out.' },
+};
+
+const MILESTONE_LEVELS = new Set([5, 10, 15, 20, 25, 30, 35, 40, 45, 50]);
+
+// ════════════════════════════════════════════════════════════
+//  COLOR THEMES PER LEVEL RANGE
+// ════════════════════════════════════════════════════════════
+const THEMES = [
+    { // 0: L1-10 Love Bloom
+        name: 'Love Bloom',
+        bg1: '#fff0f4', bg2: '#ffd6e4',
+        bgDot: 'rgba(220,80,120,0.07)',
+        wheelFill: '#fff0f6', wheelRim: '#e03060',
+        wheelRimGlow: 'rgba(220,60,100,0.20)',
+        wheelSpoke: 'rgba(200,60,100,0.18)',
+        hubLight: '#fff0f4', hubDark: '#c02858',
+        shaftFly: '#a02050', shaftStuck: '#802040',
+        headColor: '#500828', featherColor: '#e84080',
+        particlesHit:   ['#ff3366','#cc1144','#ff6688','#dd3366','#ff4477'],
+        particlesScore: ['#ff6090','#ffaac0','#ff3366','#ff80a0','#e84080','#ffccd8','#ff90b0'],
+        sparkle:        ['#ffe0ec','#ffb0cc','#ff80aa','#ffffff','#ffd0e0'],
+        textTitle: '#c02850', textTitle2: '#e04070',
+        textSub: '#a05070', textAccent: '#d03560',
+        guideColor: 'rgba(200,60,100,0.16)',
+        launcherOuter: '#e08090', launcherGrd1: '#ff6080', launcherGrd2: '#c03060',
+        btnGrd1: '#e04070', btnGrd2: '#c02050', btnBorder: '#ff90b0',
+        flashColor: 'rgba(255,100,160,0.22)', trailColor: 'rgba(220,60,100,0.35)',
+        bodyBg: '#fff0f4',
+        zoneBonus: 'rgba(80,200,80,0.32)', zonePenalty: 'rgba(220,60,60,0.28)',
+        zoneBonusBorder: 'rgba(60,180,60,0.55)', zonePenaltyBorder: 'rgba(200,40,40,0.55)',
+        timerHigh: '#ff6090', timerMid: '#dd9020', timerLow: '#dd3322',
+    },
+    { // 1: L11-20 Ocean Teal
+        name: 'Ocean Teal',
+        bg1: '#edf8f8', bg2: '#d0ecef',
+        bgDot: 'rgba(60,160,180,0.07)',
+        wheelFill: '#e4f4f6', wheelRim: '#30a8b8',
+        wheelRimGlow: 'rgba(30,160,180,0.18)',
+        wheelSpoke: 'rgba(60,150,170,0.18)',
+        hubLight: '#e8f6f8', hubDark: '#2898a8',
+        shaftFly: '#307080', shaftStuck: '#285860',
+        headColor: '#0a3a4e', featherColor: '#28b8c8',
+        particlesHit:   ['#ff3300','#cc2200','#ff6600','#dd4400','#ff5500'],
+        particlesScore: ['#20c8d0','#44e0e8','#00b0c0','#40d0d8','#30b8c8','#80f0f0','#50e0e8'],
+        sparkle:        ['#e0f8ff','#a0e8f4','#60d8e8','#ffffff','#70e0f0'],
+        textTitle: '#107888', textTitle2: '#30a0b0',
+        textSub: '#508088', textAccent: '#2090a0',
+        guideColor: 'rgba(50,150,170,0.16)',
+        launcherOuter: '#60b8c0', launcherGrd1: '#40c0d0', launcherGrd2: '#207888',
+        btnGrd1: '#28b0c0', btnGrd2: '#106878', btnBorder: '#68d0e0',
+        flashColor: 'rgba(80,220,240,0.22)', trailColor: 'rgba(50,180,200,0.35)',
+        bodyBg: '#ecf5f5',
+        zoneBonus: 'rgba(80,220,80,0.30)', zonePenalty: 'rgba(220,60,80,0.28)',
+        zoneBonusBorder: 'rgba(60,200,60,0.55)', zonePenaltyBorder: 'rgba(200,40,60,0.55)',
+        timerHigh: '#30c080', timerMid: '#c0a830', timerLow: '#d04040',
+    },
+    { // 2: L21-30 Golden Hour
+        name: 'Golden Hour',
+        bg1: '#fff8e8', bg2: '#ffe0a8',
+        bgDot: 'rgba(200,160,40,0.07)',
+        wheelFill: '#fff4d0', wheelRim: '#d8a020',
+        wheelRimGlow: 'rgba(220,170,30,0.18)',
+        wheelSpoke: 'rgba(200,160,40,0.18)',
+        hubLight: '#fff6d8', hubDark: '#c89018',
+        shaftFly: '#907020', shaftStuck: '#806018',
+        headColor: '#4a3000', featherColor: '#d8a020',
+        particlesHit:   ['#ff3300','#cc2200','#ff6600','#dd4400','#ff5500'],
+        particlesScore: ['#d0a020','#e8c840','#c09010','#d8b830','#c8a028','#f0e080','#e0cc50'],
+        sparkle:        ['#fff8d0','#ffe888','#ffd840','#ffffff','#ffe060'],
+        textTitle: '#a07810', textTitle2: '#c89820',
+        textSub: '#887848', textAccent: '#b08818',
+        guideColor: 'rgba(180,140,30,0.16)',
+        launcherOuter: '#c8a848', launcherGrd1: '#d8b030', launcherGrd2: '#987818',
+        btnGrd1: '#d0a020', btnGrd2: '#986808', btnBorder: '#e8c858',
+        flashColor: 'rgba(240,210,60,0.22)', trailColor: 'rgba(200,160,40,0.35)',
+        bodyBg: '#fef5e0',
+        zoneBonus: 'rgba(80,200,80,0.32)', zonePenalty: 'rgba(220,60,60,0.28)',
+        zoneBonusBorder: 'rgba(60,180,60,0.55)', zonePenaltyBorder: 'rgba(200,40,40,0.55)',
+        timerHigh: '#44bb44', timerMid: '#ccaa22', timerLow: '#cc3322',
+    },
+    { // 3: L31-40 Deep Rose
+        name: 'Deep Rose',
+        bg1: '#fff0f0', bg2: '#f8d0d8',
+        bgDot: 'rgba(200,80,100,0.07)',
+        wheelFill: '#ffe8ec', wheelRim: '#d05068',
+        wheelRimGlow: 'rgba(210,80,100,0.18)',
+        wheelSpoke: 'rgba(200,80,100,0.18)',
+        hubLight: '#fff0f0', hubDark: '#c04058',
+        shaftFly: '#904050', shaftStuck: '#803848',
+        headColor: '#4a1020', featherColor: '#d05068',
+        particlesHit:   ['#ff3300','#cc2200','#ff6600','#dd4400','#ff5500'],
+        particlesScore: ['#d05068','#e87080','#c04058','#d86878','#c85868','#f0a0b0','#e88898'],
+        sparkle:        ['#ffe0e8','#f0a0b0','#e87888','#ffffff','#f0a0b0'],
+        textTitle: '#a03048', textTitle2: '#c84860',
+        textSub: '#886068', textAccent: '#b04058',
+        guideColor: 'rgba(180,70,90,0.16)',
+        launcherOuter: '#c87888', launcherGrd1: '#d06070', launcherGrd2: '#983848',
+        btnGrd1: '#d05060', btnGrd2: '#982838', btnBorder: '#e88898',
+        flashColor: 'rgba(240,120,140,0.22)', trailColor: 'rgba(200,80,100,0.35)',
+        bodyBg: '#feecee',
+        zoneBonus: 'rgba(80,200,120,0.32)', zonePenalty: 'rgba(240,60,60,0.28)',
+        zoneBonusBorder: 'rgba(60,180,100,0.55)', zonePenaltyBorder: 'rgba(220,40,40,0.55)',
+        timerHigh: '#44bb66', timerMid: '#ccaa22', timerLow: '#dd3333',
+    },
+    { // 4: L41-50 Royal Purple
+        name: 'Royal Purple',
+        bg1: '#f4f0ff', bg2: '#dcd0f8',
+        bgDot: 'rgba(120,80,200,0.07)',
+        wheelFill: '#ece4ff', wheelRim: '#8050c0',
+        wheelRimGlow: 'rgba(120,80,200,0.18)',
+        wheelSpoke: 'rgba(120,80,200,0.18)',
+        hubLight: '#f0e8ff', hubDark: '#7040b0',
+        shaftFly: '#604080', shaftStuck: '#503870',
+        headColor: '#2a1050', featherColor: '#8050c0',
+        particlesHit:   ['#ff3300','#cc2200','#ff6600','#dd4400','#ff5500'],
+        particlesScore: ['#8050c0','#a070e0','#7040b0','#9060d0','#8858c0','#c0a0f0','#b088e8'],
+        sparkle:        ['#f0e0ff','#c0a0f0','#a078e0','#ffffff','#b090f0'],
+        textTitle: '#603898', textTitle2: '#7850b0',
+        textSub: '#786088', textAccent: '#6848a0',
+        guideColor: 'rgba(100,70,180,0.16)',
+        launcherOuter: '#9878c0', launcherGrd1: '#8060c8', launcherGrd2: '#583898',
+        btnGrd1: '#7848b8', btnGrd2: '#482878', btnBorder: '#a880d8',
+        flashColor: 'rgba(160,120,240,0.22)', trailColor: 'rgba(120,80,200,0.35)',
+        bodyBg: '#f0ecf8',
+        zoneBonus: 'rgba(80,220,80,0.32)', zonePenalty: 'rgba(220,60,80,0.28)',
+        zoneBonusBorder: 'rgba(60,200,60,0.55)', zonePenaltyBorder: 'rgba(200,40,60,0.55)',
+        timerHigh: '#44cc44', timerMid: '#ccaa22', timerLow: '#cc3333',
+    },
+    { // 5: Endless — Cosmic
+        name: 'Cosmic',
+        bg1: '#1a1030', bg2: '#0a0818',
+        bgDot: 'rgba(180,120,255,0.10)',
+        wheelFill: '#201840', wheelRim: '#a060ff',
+        wheelRimGlow: 'rgba(160,80,255,0.22)',
+        wheelSpoke: 'rgba(160,100,255,0.20)',
+        hubLight: '#302058', hubDark: '#8040e0',
+        shaftFly: '#b080ff', shaftStuck: '#9060e0',
+        headColor: '#e0d0ff', featherColor: '#a060ff',
+        particlesHit:   ['#ff3300','#ff0066','#ff6600','#ff0044','#ff5500'],
+        particlesScore: ['#a060ff','#c088ff','#8040e0','#b070ff','#9058e0','#d0b0ff','#c0a0ff'],
+        sparkle:        ['#e8d0ff','#c0a0ff','#a080ff','#ffffff','#d0b8ff'],
+        textTitle: '#c090ff', textTitle2: '#a070e0',
+        textSub: '#9080b0', textAccent: '#b080ff',
+        guideColor: 'rgba(140,80,255,0.18)',
+        launcherOuter: '#8060c0', launcherGrd1: '#9060e0', launcherGrd2: '#5030a0',
+        btnGrd1: '#8050d0', btnGrd2: '#5030a0', btnBorder: '#b088e8',
+        flashColor: 'rgba(140,80,255,0.22)', trailColor: 'rgba(120,60,255,0.38)',
+        bodyBg: '#140e28',
+        zoneBonus: 'rgba(80,255,120,0.28)', zonePenalty: 'rgba(255,60,80,0.25)',
+        zoneBonusBorder: 'rgba(60,220,100,0.5)', zonePenaltyBorder: 'rgba(220,40,60,0.5)',
+        timerHigh: '#40dd80', timerMid: '#ddaa30', timerLow: '#dd3344',
+    },
+];
+
+// ════════════════════════════════════════════════════════════
+//  LOVE LETTERS  (one per 5-level milestone, 10 total)
+// ════════════════════════════════════════════════════════════
+const LOVE_LETTERS = [
+  { milestone: 5, lines: [
+      'My beloved Queen,', '',
+      'Every arrow I send carries a piece',
+      'of my heart toward you.',
+      'I am still learning the rhythm',
+      'of this dance — as I am still',
+      'learning the rhythm of loving you.',
+      'But I know this much:',
+      'you are worth every attempt,',
+      'every miss, every try again.', '',
+      '   Your devoted Knight  🏹',
+  ]},
+  { milestone: 10, lines: [
+      'My beloved Queen,', '',
+      'Ten trials behind me,',
+      'and still it is your face I see',
+      'when I close my eyes',
+      'between each shot.',
+      'The wheel spins endlessly —',
+      'but my world spins only around you.',
+      'I would gladly face a thousand more',
+      'levels just to remain worthy',
+      'of your gaze.', '',
+      '   Ever yours, Your Knight  🌹',
+  ]},
+  { milestone: 15, lines: [
+      'My beloved Queen,', '',
+      'They say love is finding the one',
+      'you cannot imagine life without.',
+      'I never truly understood —',
+      'until you.',
+      'In every quiet moment,',
+      'every breath between tries,',
+      'I reach for you.',
+      'Not because I need saving,',
+      'but because you are the reason',
+      'I fight at all.', '',
+      '   With all that I am, Your Knight  💕',
+  ]},
+  { milestone: 20, lines: [
+      'My beloved Queen,', '',
+      'Twenty battles. Twenty victories.',
+      'And yet the greatest conquest',
+      'of my life is simply the sound',
+      'of your laughter.',
+      'No challenge is too great',
+      'when I think of the warmth',
+      'waiting for me at the end.',
+      'You are not my reward —',
+      'you are my reason.', '',
+      '   Yours completely, Your Knight  💖',
+  ]},
+  { milestone: 25, lines: [
+      'My beloved Queen,', '',
+      'Twenty-five trials,',
+      'and I have not once faltered —',
+      'for surrender is not in a knight\'s',
+      'nature when fighting for you.',
+      'Some nights the wheel spins',
+      'too fast and my aim is lost.',
+      'But I assure you, my love:',
+      'I will always find my way',
+      'back to your side. Always.', '',
+      '   Unwavering and yours, Your Knight  💘',
+  ]},
+  { milestone: 30, lines: [
+      'My beloved Queen,', '',
+      'Thirty challenges have sharpened me',
+      'into someone worthy of standing',
+      'before you.',
+      'You taught me that love is not',
+      'about fighting the tide,',
+      'but dancing beautifully within it.',
+      'You are my dance.',
+      'My tide. My everything.', '',
+      '   Deeply and shamelessly yours,',
+      '   Your Knight  🌸',
+  ]},
+  { milestone: 35, lines: [
+      'My beloved Queen,', '',
+      'I will confess what only the stars',
+      'have heard me whisper:',
+      'sometimes my arrows miss',
+      'not from lack of skill,',
+      'but because my mind drifts to you.',
+      'To the curve of your smile.',
+      'To the way your eyes hold',
+      'entire worlds I long to explore.',
+      'I do not apologize.',
+      'Some distractions are worth',
+      'every lost arrow.', '',
+      '   Hopelessly and happily yours,',
+      '   Your Knight  💝',
+  ]},
+  { milestone: 40, lines: [
+      'My beloved Queen,', '',
+      'Forty levels stand behind me',
+      'like conquered mountains —',
+      'and still, the thought of you',
+      'is the highest peak I know.',
+      'The one I would climb barefoot,',
+      'through storms,',
+      'without map or compass.',
+      'If this world were made of',
+      'nothing but arrows and wheels,',
+      'I would choose to land beside you',
+      'in every single one.', '',
+      '   Forever and beyond, Your Knight  👑',
+  ]},
+  { milestone: 45, lines: [
+      'My beloved Queen,', '',
+      'Near the summit now.',
+      'Forty-five steps through fire',
+      'and spin and the beautiful chaos',
+      'of this little world we share.',
+      'I think of what waits beyond',
+      'the last level —',
+      'not glory, not a high score —',
+      'but the chance to take your hand',
+      'and simply be still with you.',
+      'That stillness is my paradise.', '',
+      '   Until the last arrow, and beyond —',
+      '   Your Knight  🕊️',
+  ]},
+  { milestone: 50, lines: [
+      'My beloved Queen,', '',
+      'I have reached the final level —',
+      'yet I have not reached the end',
+      'of loving you.',
+      'That journey holds no final stage,',
+      'no victory screen,',
+      'no score high enough.',
+      'It simply continues:',
+      'beautifully, endlessly,',
+      'like a wheel that never truly stops.', '',
+      'You are my endless game.',
+      'The one I choose, every day,',
+      'with every heartbeat,',
+      'for as long as breath is mine.', '',
+      '   You are my Queen.',
+      '   I am your Knight.',
+      '   And this — this is not the end.', '',
+      '   Forever yours — Your Knight  💍',
+  ]},
+];
+
+function getLetterForMilestone(lvl) {
+    return LOVE_LETTERS.find(l => l.milestone === lvl) || null;
+}
+
+function getSkipPassword(lvl) {
+    if (lvl <= 30) return 'MYQUEEN';
+    if (lvl <= 35) return 'FOREVEROURS';
+    if (lvl <= 40) return 'KNIGHTLOVE';
+    if (lvl <= 45) return 'TILLTHEEND';
+    return 'ONETRUEHEART';
+}
+
+function getThemeIndex(lvl) {
+    if (lvl > 50) return 5;
+    if (lvl > 40) return 4;
+    if (lvl > 30) return 3;
+    if (lvl > 20) return 2;
+    if (lvl > 10) return 1;
+    return 0;
+}
+
+// Active palette — mutable, updated per level
+let PAL = { ...THEMES[0] };
+
+function applyTheme(lvl) {
+    const theme = THEMES[getThemeIndex(lvl)];
+    Object.assign(PAL, theme);
+    document.body.style.background = PAL.bodyBg;
+}
+
+// ════════════════════════════════════════════════════════════
+//  GAME STATE
+// ════════════════════════════════════════════════════════════
+const GS = {
+    HOME: 0, PLAYING: 1, LEVELCLEAR: 2, GAMEOVER: 3,
+    LEVELSELECT: 4, TUTORIAL: 5, FEATURE_TUTORIAL: 6,
+    RULES: 7, LOVE_LETTER: 8, CHEST_UNLOCK: 9,
+};
+let state = GS.RULES;
+
+// Core
+let level           = 1;
+let arrowsToStick   = 0;   // target count of stuck arrows
+let arrowsLeft      = 0;   // remaining shots
+let wheelAngle      = 0;
+let wheelSpeed       = 0;
+let baseWheelSpeed   = 0;
+let stuckArrows     = [];
+let inFlight        = null;
+let arrowCooldown   = 0;
+
+// Particles / effects
+let particles       = [];
+let trails          = [];
+let sparkles        = [];
+let flashTimer      = 0;
+let goShakeTimer    = 0;
+let levelClearTimer = 0;
+let screenShakeX    = 0;
+let screenShakeY    = 0;
+let homeSpinAngle   = 0;
+
+// Progression
+let maxUnlockedLevel   = 1;
+let bestLevel          = 0;
+let score              = 0;
+let highScore          = 0;
+let combo              = 0;
+let comboTimer         = 0;
+let levelStartTime     = 0;
+let levelStars         = new Map();   // lvl -> 1|2|3
+let endlessHighLevel   = 0;
+let isEndless          = false;
+
+// Feature mechanics
+let currentShrink      = 1.0;
+let currentCfg         = null;
+let levelZones         = [];
+let speedPhase         = 0;
+let reverseCountdown   = 0;
+let timerFrames        = 0;
+let timerTotalFrames   = 0;
+
+// Floating score popups
+let scorePopups        = [];
+
+// Difficulty: 0=Easy, 1=Normal, 2=Hard
+let difficulty = 1;
+
+// Lives
+let lives          = 2;  // mistakes allowed before game over
+let maxLives       = 2;
+
+// Fail tracking / skip
+let levelFailCount  = 0;
+
+// Love letter
+let loveLetterLevel      = 0;
+let letterPhase          = 0;  // 0=envelope closed, 1=letter visible
+let letterBounce         = 0;
+let loveLetterFromLevelSelect = false;
+
+// Keys & chests
+let keys         = 0;           // keys in pocket
+let openedChests = new Set();   // milestone levels whose chest was opened
+
+// Chest unlock animation
+let chestUnlockFrame     = 0;
+let chestUnlockMilestone = 0;
+
+// Tutorial
+let tutorialStep       = 0;
+let tutorialPromptTimer = 0;
+let levelSelectScroll  = 0;
+
+// Feature tutorial
+let featureTutorialData = null;
+let seenFeatures       = new Set();
+let pendingLevel       = 0;
+
+// Milestone
+let milestoneTimer     = 0;
+
+// ════════════════════════════════════════════════════════════
+//  SAVE / LOAD
+// ════════════════════════════════════════════════════════════
+function saveProgress() {
+    try {
+        localStorage.setItem('twistyArrowV2', JSON.stringify({
+            maxUnlockedLevel, bestLevel, highScore, endlessHighLevel,
+            levelStars: Array.from(levelStars.entries()),
+            seenFeatures: Array.from(seenFeatures),
+            keys, openedChests: Array.from(openedChests),
+        }));
+    } catch(e) {}
+}
+
+function loadProgress() {
+    try {
+        const d = JSON.parse(localStorage.getItem('twistyArrowV2'));
+        if (d) {
+            maxUnlockedLevel = d.maxUnlockedLevel || 1;
+            bestLevel        = d.bestLevel || 0;
+            highScore        = d.highScore || 0;
+            endlessHighLevel = d.endlessHighLevel || 0;
+            keys             = d.keys || 0;
+            if (d.levelStars)   levelStars   = new Map(d.levelStars);
+            if (d.seenFeatures) seenFeatures = new Set(d.seenFeatures);
+            if (d.openedChests) openedChests = new Set(d.openedChests);
+        }
+    } catch(e) {}
+}
+
+// ════════════════════════════════════════════════════════════
+//  ARROW CAP (relative to wheel size)
+// ════════════════════════════════════════════════════════════
+const COLLISION_RAD = 0.04;
+
+function getMaxArrows(shrinkFactor) {
+    // Angular space available with safety margin
+    return Math.floor(2 * Math.PI / (COLLISION_RAD * 1.25) * Math.min(shrinkFactor, 1));
+}
+
+// ════════════════════════════════════════════════════════════
+//  LEVEL CONFIGURATION
+// ════════════════════════════════════════════════════════════
+function getLevelConfig(lvl) {
+    const eff = lvl > 50 ? 50 + (lvl - 50) * 0.5 : lvl;
+    const rng = seededRandom(lvl * 7919 + 31);
+
+    // — Shrink factor —
+    let shrink = 1.0;
+    if (lvl >= FEATURE_INTRO.shrinkWheel) {
+        shrink = Math.max(0.55, 1.0 - (lvl - FEATURE_INTRO.shrinkWheel) * 0.022);
+    }
+
+    // — Obstacle arrows —
+    let obstacles = 0;
+    if (lvl >= FEATURE_INTRO.obstacleArrows) {
+        obstacles = Math.min(1 + Math.floor((lvl - FEATURE_INTRO.obstacleArrows) * 0.45), 6);
+    }
+
+    // — Arrows needed (must stick) —
+    const maxArr = getMaxArrows(shrink);
+    let needed = Math.min(3 + Math.floor(eff * 0.55), 16);
+    needed = Math.min(needed, maxArr - obstacles - 2);  // leave room
+    needed = Math.max(needed, 3);
+
+    // — Extra shots for zone levels —
+    let extraArrows = 0;
+    const hasZones = lvl >= FEATURE_INTRO.bonusZones;
+    if (hasZones) {
+        extraArrows = Math.min(2 + Math.floor((lvl - FEATURE_INTRO.bonusZones) * 0.2), 4);
+    }
+
+    // — Speed —
+    const dir = rng() < 0.5 ? 1 : -1;
+    const _sp = [
+        { base: 0.010, scale: 0.004,  cap: 0.055 }, // Easy
+        { base: 0.012, scale: 0.0045, cap: 0.065 }, // Normal
+        { base: 0.014, scale: 0.005,  cap: 0.075 }, // Hard
+    ][difficulty];
+    let baseSpeed = _sp.base + eff * _sp.scale;
+    baseSpeed = Math.min(baseSpeed, _sp.cap);
+    const speed = dir * baseSpeed;
+
+    // — Speed change —
+    const hasSpeedChange = lvl >= FEATURE_INTRO.speedChange;
+    const speedChangeIntensity = hasSpeedChange
+        ? Math.min(0.25 + (lvl - FEATURE_INTRO.speedChange) * 0.04, 0.7) : 0;
+
+    // — Reverse spin —
+    const hasReverse = lvl >= FEATURE_INTRO.reverseSpin;
+    const reverseInterval = hasReverse
+        ? Math.max(200 - (lvl - FEATURE_INTRO.reverseSpin) * 6, 80) : 0;
+
+    // — Zones —
+    let zones = [];
+    if (hasZones) {
+        const zoneCount = Math.min(2 + Math.floor((lvl - FEATURE_INTRO.bonusZones) * 0.35), 6);
+        for (let i = 0; i < zoneCount; i++) {
+            const angle = (i / zoneCount) * Math.PI * 2 + rng() * 0.5;
+            const type  = rng() < 0.45 ? 'bonus' : 'penalty';
+            zones.push({ angle, size: 0.28 + rng() * 0.18, type });
+        }
+    }
+
+    // — Timer —
+    const hasTimer = lvl >= FEATURE_INTRO.timePressure;
+    const timeLimit = hasTimer
+        ? Math.max(32 - (lvl - FEATURE_INTRO.timePressure) * 0.6, 10) : 0;
+
+    // — Star thresholds (seconds) —
+    const baseTime = needed * 1.3 + obstacles * 0.4;
+    const star3time = baseTime * 0.85;
+    const star2time = baseTime * 1.3;
+
+    // — Obstacle positions (seeded) —
+    let obstacleAngles = [];
+    for (let i = 0; i < obstacles; i++) {
+        let ang;
+        let tries = 0;
+        do {
+            ang = rng() * Math.PI * 2;
+            tries++;
+        } while (tries < 30 && obstacleAngles.some(a => angDiffRaw(ang, a) < COLLISION_RAD * 1.5));
+        obstacleAngles.push(ang);
+    }
+
+    return {
+        needed, speed, shrink, obstacles, obstacleAngles, extraArrows,
+        hasSpeedChange, speedChangeIntensity,
+        hasReverse, reverseInterval,
+        hasZones, zones,
+        hasTimer, timeLimit,
+        star3time, star2time,
+    };
+}
+
+// Raw angle diff helper (no dependency on game state)
+function angDiffRaw(a, b) {
+    let d = Math.abs(normAngle(a) - normAngle(b));
+    return d > Math.PI ? Math.PI * 2 - d : d;
+}
+
+// ════════════════════════════════════════════════════════════
+//  START LEVEL
+// ════════════════════════════════════════════════════════════
+function startLevel(lvl) {
+    if (lvl !== level) levelFailCount = 0;  // new level — reset fail count
+    level = lvl;
+    isEndless = lvl > 50;
+
+    // Check if we need a feature tutorial first
+    if (!isEndless && FEATURE_TUTORIALS[lvl] && !seenFeatures.has(lvl)) {
+        seenFeatures.add(lvl);
+        featureTutorialData = FEATURE_TUTORIALS[lvl];
+        pendingLevel = lvl;
+        state = GS.FEATURE_TUTORIAL;
+        applyTheme(lvl);
+        saveProgress();
+        updateHUD();
+        return;
+    }
+
+    applyTheme(lvl);
+    currentCfg    = getLevelConfig(lvl);
+    arrowsToStick = currentCfg.needed;
+    arrowsLeft    = currentCfg.needed + currentCfg.extraArrows;
+    wheelSpeed    = currentCfg.speed;
+    baseWheelSpeed = currentCfg.speed;
+    currentShrink = currentCfg.shrink;
+    levelZones    = currentCfg.zones;
+
+    // Place obstacle arrows
+    stuckArrows = currentCfg.obstacleAngles.map(a => ({ angle: a, isObstacle: true }));
+
+    inFlight      = null;
+    arrowCooldown = 0;
+    speedPhase    = 0;
+    combo         = 0;
+    comboTimer    = 0;
+    scorePopups   = [];
+    levelStartTime = Date.now();
+
+    // Reverse timer
+    reverseCountdown = currentCfg.hasReverse ? currentCfg.reverseInterval : 0;
+
+    // Timer
+    if (currentCfg.hasTimer) {
+        timerTotalFrames = Math.round(currentCfg.timeLimit * 60);
+        timerFrames      = timerTotalFrames;
+    } else {
+        timerFrames      = 0;
+        timerTotalFrames = 0;
+    }
+
+    // Lives per difficulty: Easy=3, Normal=2, Hard=1
+    maxLives = [3, 2, 1][difficulty];
+    lives    = maxLives;
+
+    milestoneTimer = 0;
+    updateHUD();
+}
+
+// After feature tutorial, actually start the level
+function startLevelAfterTutorial() {
+    state = GS.PLAYING;
+    startLevel(pendingLevel);
+}
+
+// ════════════════════════════════════════════════════════════
+//  HUD
+// ════════════════════════════════════════════════════════════
+function updateHUD() {
+    document.getElementById('lvlDisplay').textContent  = state === GS.TUTORIAL ? 'T' : (isEndless ? '∞' + level : level);
+    document.getElementById('scoreDisplay').textContent = score;
+    document.getElementById('bestDisplay').textContent  = highScore;
+}
+
+const cx = () => canvas.width  / 2;
+const cy = () => canvas.height / 2;
+const WR_BASE = () => Math.min(canvas.width, canvas.height) * 0.17;
+const WR = () => WR_BASE() * currentShrink;
+
+// ════════════════════════════════════════════════════════════
+//  DRAWING HELPERS
+// ════════════════════════════════════════════════════════════
+
+function drawBackground() {
+    const grd = ctx.createRadialGradient(cx(), cy(), 0, cx(), cy(), Math.max(canvas.width, canvas.height) * 0.85);
+    grd.addColorStop(0, PAL.bg1);
+    grd.addColorStop(1, PAL.bg2);
+    ctx.fillStyle = grd;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.save();
+    for (let i = 0; i < 55; i++) {
+        ctx.beginPath();
+        ctx.arc(
+            (Math.sin(i * 137.508) * 0.5 + 0.5) * canvas.width,
+            (Math.cos(i * 137.508) * 0.5 + 0.5) * canvas.height,
+            1.8, 0, Math.PI * 2
+        );
+        ctx.fillStyle = PAL.bgDot;
+        ctx.fill();
+    }
+    ctx.restore();
+}
+
+// ── Wheel ──────────────────────────────────────────────────
+function renderWheel(x, y, r, angle, arrowList) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+
+    // Outer glow halo
+    const halo = ctx.createRadialGradient(0, 0, r * 0.7, 0, 0, r * 1.4);
+    halo.addColorStop(0, PAL.wheelRimGlow);
+    halo.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.4, 0, Math.PI * 2);
+    ctx.fillStyle = halo;
+    ctx.fill();
+
+    // Filled disc
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fillStyle = PAL.wheelFill;
+    ctx.fill();
+
+    // ── Bonus / Penalty Zones ──
+    if (levelZones.length > 0) {
+        for (const zone of levelZones) {
+            ctx.beginPath();
+            ctx.arc(0, 0, r * 0.94, zone.angle - zone.size / 2, zone.angle + zone.size / 2);
+            ctx.arc(0, 0, r * 0.58, zone.angle + zone.size / 2, zone.angle - zone.size / 2, true);
+            ctx.closePath();
+            ctx.fillStyle = zone.type === 'bonus' ? PAL.zoneBonus : PAL.zonePenalty;
+            ctx.fill();
+            ctx.strokeStyle = zone.type === 'bonus' ? PAL.zoneBonusBorder : PAL.zonePenaltyBorder;
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+        }
+    }
+
+    // Rim stroke
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.strokeStyle = PAL.wheelRim;
+    ctx.lineWidth   = 6;
+    ctx.stroke();
+
+    // Inner ring
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.86, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(180,140,100,0.18)';
+    ctx.lineWidth   = 1.5;
+    ctx.stroke();
+
+    // Spokes (vary by theme)
+    drawWheelSpokes(r);
+
+    // Centre hub
+    const hubR = r * 0.28;
+    const hub = ctx.createRadialGradient(0, 0, 0, 0, 0, hubR);
+    hub.addColorStop(0, PAL.hubLight);
+    hub.addColorStop(1, PAL.hubDark);
+    ctx.beginPath();
+    ctx.arc(0, 0, hubR, 0, Math.PI * 2);
+    ctx.fillStyle = hub;
+    ctx.fill();
+
+    // Arrow count inside hub
+    if ((state === GS.PLAYING || state === GS.TUTORIAL) && arrowsLeft >= 0) {
+        ctx.save();
+        ctx.rotate(-angle);
+        ctx.textAlign    = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font         = `900 ${hubR * 1.05}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle    = '#fff';
+        ctx.shadowColor  = 'rgba(0,0,0,0.18)';
+        ctx.shadowBlur   = 4;
+        ctx.fillText(arrowsLeft, 0, 1);
+        ctx.shadowBlur   = 0;
+        ctx.restore();
+    }
+
+    // Stuck arrows
+    for (const sa of arrowList) {
+        drawArrowOnWheel(sa.angle, r, sa.isObstacle);
+    }
+
+    ctx.restore();
+}
+
+// ── Wheel spoke designs per theme ──
+function drawWheelSpokes(r) {
+    const idx = getThemeIndex(level);
+    switch (idx) {
+        case 0: // 8 thin spokes
+            for (let i = 0; i < 8; i++) {
+                const a = (i / 8) * Math.PI * 2;
+                ctx.beginPath();
+                ctx.moveTo(Math.cos(a) * r * 0.22, Math.sin(a) * r * 0.22);
+                ctx.lineTo(Math.cos(a) * r * 0.85, Math.sin(a) * r * 0.85);
+                ctx.strokeStyle = PAL.wheelSpoke;
+                ctx.lineWidth   = 1.5;
+                ctx.stroke();
+            }
+            break;
+        case 1: // 6 spokes + dots
+            for (let i = 0; i < 6; i++) {
+                const a = (i / 6) * Math.PI * 2;
+                ctx.beginPath();
+                ctx.moveTo(Math.cos(a) * r * 0.22, Math.sin(a) * r * 0.22);
+                ctx.lineTo(Math.cos(a) * r * 0.85, Math.sin(a) * r * 0.85);
+                ctx.strokeStyle = PAL.wheelSpoke;
+                ctx.lineWidth   = 2;
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.arc(Math.cos(a) * r * 0.55, Math.sin(a) * r * 0.55, 3, 0, Math.PI * 2);
+                ctx.fillStyle = PAL.wheelSpoke;
+                ctx.fill();
+            }
+            break;
+        case 2: // 12 thin spokes + extra inner ring
+            for (let i = 0; i < 12; i++) {
+                const a = (i / 12) * Math.PI * 2;
+                ctx.beginPath();
+                ctx.moveTo(Math.cos(a) * r * 0.22, Math.sin(a) * r * 0.22);
+                ctx.lineTo(Math.cos(a) * r * 0.85, Math.sin(a) * r * 0.85);
+                ctx.strokeStyle = PAL.wheelSpoke;
+                ctx.lineWidth   = 1;
+                ctx.stroke();
+            }
+            ctx.beginPath();
+            ctx.arc(0, 0, r * 0.55, 0, Math.PI * 2);
+            ctx.strokeStyle = PAL.wheelSpoke;
+            ctx.lineWidth   = 1;
+            ctx.stroke();
+            break;
+        case 3: // 4 thick bands
+            for (let i = 0; i < 4; i++) {
+                const a = (i / 4) * Math.PI * 2;
+                ctx.beginPath();
+                ctx.moveTo(Math.cos(a) * r * 0.22, Math.sin(a) * r * 0.22);
+                ctx.lineTo(Math.cos(a) * r * 0.85, Math.sin(a) * r * 0.85);
+                ctx.strokeStyle = PAL.wheelSpoke;
+                ctx.lineWidth   = 5;
+                ctx.lineCap = 'round';
+                ctx.stroke();
+                ctx.lineCap = 'butt';
+            }
+            break;
+        case 4: // 8 curved spokes
+            for (let i = 0; i < 8; i++) {
+                const a  = (i / 8) * Math.PI * 2;
+                const cp = a + 0.25;
+                ctx.beginPath();
+                ctx.moveTo(Math.cos(a) * r * 0.25, Math.sin(a) * r * 0.25);
+                ctx.quadraticCurveTo(
+                    Math.cos(cp) * r * 0.55, Math.sin(cp) * r * 0.55,
+                    Math.cos(a) * r * 0.82, Math.sin(a) * r * 0.82
+                );
+                ctx.strokeStyle = PAL.wheelSpoke;
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+            }
+            break;
+        default: // 5: Cosmic — 6 spokes + pulsing glow
+            const pulse = 0.5 + 0.5 * Math.sin(Date.now() * 0.003);
+            ctx.beginPath();
+            ctx.arc(0, 0, r * 0.45, 0, Math.PI * 2);
+            ctx.fillStyle = `rgba(160,80,255,${(0.06 * pulse).toFixed(3)})`;
+            ctx.fill();
+            for (let i = 0; i < 6; i++) {
+                const a = (i / 6) * Math.PI * 2;
+                ctx.beginPath();
+                ctx.moveTo(Math.cos(a) * r * 0.22, Math.sin(a) * r * 0.22);
+                ctx.lineTo(Math.cos(a) * r * 0.85, Math.sin(a) * r * 0.85);
+                ctx.strokeStyle = PAL.wheelSpoke;
+                ctx.lineWidth = 2;
+                ctx.stroke();
+            }
+            break;
+    }
+}
+
+// ── Arrow stuck on wheel ──
+function drawArrowOnWheel(angle, r, isObstacle) {
+    ctx.save();
+    ctx.rotate(angle);
+
+    const penetration = 10;
+    const shaftOutLen = r * 0.52;
+    const tipY  = -(r - penetration);
+    const tailY = -(r + shaftOutLen);
+
+    // Shaft
+    ctx.beginPath();
+    ctx.moveTo(0, tailY);
+    ctx.lineTo(0, tipY);
+    ctx.strokeStyle = isObstacle ? 'rgba(180,80,80,0.7)' : PAL.shaftStuck;
+    ctx.lineWidth   = 3.5;
+    ctx.lineCap     = 'round';
+    ctx.stroke();
+
+    // Arrowhead
+    ctx.beginPath();
+    ctx.moveTo(0,  tipY);
+    ctx.lineTo(-7, tipY - 14);
+    ctx.lineTo( 7, tipY - 14);
+    ctx.closePath();
+    ctx.fillStyle = isObstacle ? '#aa4444' : PAL.headColor;
+    ctx.fill();
+
+    // Feathers
+    const fY = tailY;
+    ctx.globalAlpha = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(0,  fY + 6);
+    ctx.lineTo(-8, fY - 10);
+    ctx.lineTo(0,  fY - 2);
+    ctx.closePath();
+    ctx.fillStyle = isObstacle ? '#cc6666' : PAL.featherColor;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(0,  fY + 6);
+    ctx.lineTo( 8, fY - 10);
+    ctx.lineTo(0,  fY - 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.restore();
+}
+
+// ── Arrow in flight ──
+function drawFlightArrow(a) {
+    ctx.save();
+    ctx.translate(a.x, a.y);
+
+    ctx.beginPath();
+    ctx.moveTo(0, 24);
+    ctx.lineTo(0, -20);
+    ctx.strokeStyle = PAL.shaftFly;
+    ctx.lineWidth   = 3.5;
+    ctx.lineCap     = 'round';
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(0,  -28);
+    ctx.lineTo(-7, -14);
+    ctx.lineTo( 7, -14);
+    ctx.closePath();
+    ctx.fillStyle = PAL.headColor;
+    ctx.fill();
+
+    ctx.globalAlpha = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(0, 18);
+    ctx.lineTo(-8, 32);
+    ctx.lineTo(0, 24);
+    ctx.closePath();
+    ctx.fillStyle = PAL.featherColor;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(0, 18);
+    ctx.lineTo( 8, 32);
+    ctx.lineTo(0, 24);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.restore();
+}
+
+// ── Launcher ──
+function drawLauncher() {
+    ctx.save();
+    ctx.translate(cx(), canvas.height - 34);
+    const grd = ctx.createRadialGradient(0, 0, 0, 0, 0, 22);
+    grd.addColorStop(0, PAL.launcherGrd1);
+    grd.addColorStop(1, PAL.launcherGrd2);
+    ctx.beginPath();
+    ctx.arc(0, 0, 22, 0, Math.PI * 2);
+    ctx.fillStyle = grd;
+    ctx.fill();
+    ctx.strokeStyle = PAL.launcherOuter;
+    ctx.lineWidth   = 2;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, 5, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffeedd';
+    ctx.globalAlpha = 0.7;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // Arrow silhouette when ready
+    if ((state === GS.PLAYING || state === GS.TUTORIAL) && !inFlight && arrowCooldown <= 0) {
+        ctx.globalAlpha = 0.45;
+        ctx.beginPath();
+        ctx.moveTo(0,  -38);
+        ctx.lineTo(-5, -26);
+        ctx.lineTo( 5, -26);
+        ctx.closePath();
+        ctx.fillStyle = PAL.headColor;
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(0, -26);
+        ctx.lineTo(0, -8);
+        ctx.strokeStyle = PAL.shaftFly;
+        ctx.lineWidth   = 3;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+
+    // ── Lives (hearts) display above launcher ──
+    if ((state === GS.PLAYING) && maxLives > 0) {
+        const heartY = canvas.height - 68;
+        const heartSize = Math.min(canvas.width * 0.038, 22);
+        ctx.save();
+        ctx.textAlign    = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font         = `${heartSize}px 'Segoe UI', sans-serif`;
+        const heartSpacing = heartSize * 1.35;
+        const heartsW = (maxLives - 1) * heartSpacing;
+        for (let i = 0; i < maxLives; i++) {
+            ctx.globalAlpha = i <= lives ? 1 : 0.18;
+            ctx.fillText('❤️', cx() - heartsW / 2 + i * heartSpacing, heartY);
+        }
+        ctx.globalAlpha = 1;
+        ctx.restore();
+    }
+}
+
+// ── Guide line ──
+function drawAimGuide() {
+    ctx.save();
+    ctx.setLineDash([6, 10]);
+    ctx.beginPath();
+    ctx.moveTo(cx(), canvas.height - 58);
+    ctx.lineTo(cx(), cy() + WR() + 14);
+    ctx.strokeStyle = PAL.guideColor;
+    ctx.lineWidth   = 2;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+}
+
+// ── Timer bar ──
+function drawTimerBar() {
+    if (timerTotalFrames <= 0) return;
+    const ratio = Math.max(0, timerFrames / timerTotalFrames);
+    const barW  = canvas.width * 0.6;
+    const barH  = 8;
+    const bx    = cx() - barW / 2;
+    const by    = 72;
+
+    // Background
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(bx, by, barW, barH, 4);
+    ctx.fillStyle = 'rgba(0,0,0,0.10)';
+    ctx.fill();
+
+    // Fill
+    let color = PAL.timerHigh;
+    if (ratio < 0.3) color = PAL.timerLow;
+    else if (ratio < 0.6) color = PAL.timerMid;
+
+    ctx.beginPath();
+    ctx.roundRect(bx, by, barW * ratio, barH, 4);
+    ctx.fillStyle = color;
+    ctx.fill();
+
+    // Pulsing urgency when low
+    if (ratio < 0.25) {
+        const pulse = 0.3 + 0.7 * Math.abs(Math.sin(Date.now() * 0.008));
+        ctx.globalAlpha = pulse;
+        ctx.strokeStyle = PAL.timerLow;
+        ctx.lineWidth   = 2;
+        ctx.beginPath();
+        ctx.roundRect(bx - 1, by - 1, barW + 2, barH + 2, 5);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+    }
+
+    ctx.restore();
+}
+
+// ── Score Popups ──
+function spawnScorePopup(x, y, text, color) {
+    scorePopups.push({ x, y, text, color, life: 1, vy: -2 });
+}
+
+function tickScorePopups() {
+    for (const p of scorePopups) {
+        p.y    += p.vy;
+        p.vy   *= 0.97;
+        p.life -= 0.018;
+    }
+    scorePopups = scorePopups.filter(p => p.life > 0);
+}
+
+function drawScorePopups() {
+    for (const p of scorePopups) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.textAlign   = 'center';
+        ctx.font        = `bold ${18 + (1 - p.life) * 6}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle   = p.color;
+        ctx.shadowColor = 'rgba(0,0,0,0.15)';
+        ctx.shadowBlur  = 6;
+        ctx.fillText(p.text, p.x, p.y);
+        ctx.shadowBlur  = 0;
+        ctx.restore();
+    }
+}
+
+// ── Stars Drawing ──
+function drawStars(x, y, count, size) {
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.font = `${size}px 'Segoe UI', sans-serif`;
+    const total = 3;
+    const gap   = size * 1.2;
+    const startX = x - (total - 1) * gap / 2;
+    for (let i = 0; i < total; i++) {
+        ctx.fillStyle = i < count ? '#ffcc00' : 'rgba(180,170,150,0.35)';
+        ctx.fillText(i < count ? '★' : '☆', startX + i * gap, y);
+    }
+    ctx.restore();
+}
+
+// ════════════════════════════════════════════════════════════
+//  PARTICLE / TRAIL / SPARKLE SYSTEMS
+// ════════════════════════════════════════════════════════════
+
+function spawnParticles(x, y, count, colors, opts = {}) {
+    const speedMul = opts.speed || 1;
+    const sizeMul  = opts.size  || 1;
+    for (let i = 0; i < count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const s = (2.5 + Math.random() * 5) * speedMul;
+        particles.push({
+            x, y,
+            vx: Math.cos(a) * s, vy: Math.sin(a) * s,
+            life: 1, decay: 0.018 + Math.random() * 0.025,
+            r: (3 + Math.random() * 5) * sizeMul,
+            color: colors[Math.floor(Math.random() * colors.length)],
+        });
+    }
+}
+
+function spawnRingSpark(x, y, r) {
+    const count = 14;
+    for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2 + Math.random() * 0.3;
+        sparkles.push({
+            x: x + Math.cos(a) * r, y: y + Math.sin(a) * r,
+            r: 3 + Math.random() * 3.5, life: 1,
+            decay: 0.032 + Math.random() * 0.02,
+            color: PAL.sparkle[Math.floor(Math.random() * PAL.sparkle.length)],
+        });
+    }
+}
+
+function spawnTrail(x, y) {
+    trails.push({ x, y, r: 3 + Math.random() * 2.5, life: 1, decay: 0.06 + Math.random() * 0.04 });
+}
+
+// Milestone burst
+function spawnMilestoneBurst() {
+    for (let wave = 0; wave < 3; wave++) {
+        setTimeout(() => {
+            spawnParticles(cx(), cy(), 50, PAL.particlesScore, { speed: 1.8 + wave * 0.3, size: 1.5 });
+            spawnRingSpark(cx(), cy(), WR() * (1.3 + wave * 0.3));
+        }, wave * 200);
+    }
+}
+
+function tickParticles() {
+    for (const p of particles) {
+        p.x += p.vx; p.y += p.vy;
+        p.vy += 0.12; p.vx *= 0.97;
+        p.life -= p.decay; p.r *= 0.98;
+    }
+    particles = particles.filter(p => p.life > 0 && p.r > 0.4);
+}
+
+function tickTrails() {
+    for (const t of trails) { t.life -= t.decay; t.r *= 0.92; }
+    trails = trails.filter(t => t.life > 0 && t.r > 0.3);
+}
+
+function tickSparkles() {
+    for (const s of sparkles) { s.life -= s.decay; s.r *= 0.96; }
+    sparkles = sparkles.filter(s => s.life > 0);
+}
+
+function drawParticles() {
+    for (const p of particles) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fillStyle   = p.color;
+        ctx.shadowColor = p.color;
+        ctx.shadowBlur  = 8;
+        ctx.fill();
+        ctx.restore();
+    }
+}
+
+function drawTrails() {
+    for (const t of trails) {
+        ctx.save();
+        ctx.globalAlpha = t.life * 0.45;
+        ctx.beginPath();
+        ctx.arc(t.x, t.y, t.r, 0, Math.PI * 2);
+        ctx.fillStyle = PAL.trailColor;
+        ctx.fill();
+        ctx.restore();
+    }
+}
+
+function drawSparkles() {
+    for (const s of sparkles) {
+        ctx.save();
+        ctx.globalAlpha = s.life;
+        const r1 = s.r, r2 = s.r * 0.3;
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+            const a   = (i / 8) * Math.PI * 2;
+            const rad = i % 2 === 0 ? r1 : r2;
+            if (i === 0) ctx.moveTo(s.x + Math.cos(a) * rad, s.y + Math.sin(a) * rad);
+            else         ctx.lineTo(s.x + Math.cos(a) * rad, s.y + Math.sin(a) * rad);
+        }
+        ctx.closePath();
+        ctx.fillStyle   = s.color;
+        ctx.shadowColor = '#fff8e0';
+        ctx.shadowBlur  = 10;
+        ctx.fill();
+        ctx.restore();
+    }
+}
+
+// ════════════════════════════════════════════════════════════
+//  COLLISION DETECTION
+// ════════════════════════════════════════════════════════════
+
+function normAngle(a) {
+    while (a <  0)           a += Math.PI * 2;
+    while (a >= Math.PI * 2) a -= Math.PI * 2;
+    return a;
+}
+
+function angDiff(a, b) {
+    let d = Math.abs(normAngle(a) - normAngle(b));
+    return d > Math.PI ? Math.PI * 2 - d : d;
+}
+
+function isCollision(newAngle) {
+    for (const sa of stuckArrows) {
+        if (angDiff(newAngle, sa.angle) < COLLISION_RAD) return true;
+    }
+    return false;
+}
+
+// Zone check — returns zone object or null
+function getZoneAtAngle(angle) {
+    for (const zone of levelZones) {
+        if (angDiff(angle, zone.angle) < zone.size / 2) return zone;
+    }
+    return null;
+}
+
+// ════════════════════════════════════════════════════════════
+//  SHOOTING
+// ════════════════════════════════════════════════════════════
+function shoot() {
+    if ((state !== GS.PLAYING && state !== GS.TUTORIAL) || inFlight || arrowCooldown > 0) return;
+    inFlight = { x: cx(), y: canvas.height - 30, vx: 0, vy: -26 };
+}
+
+// ════════════════════════════════════════════════════════════
+//  SCREEN SHAKE
+// ════════════════════════════════════════════════════════════
+function applyShake() {
+    if (goShakeTimer > 0) {
+        goShakeTimer--;
+        screenShakeX = (Math.random() - 0.5) * goShakeTimer * 0.8;
+        screenShakeY = (Math.random() - 0.5) * goShakeTimer * 0.5;
+    } else {
+        screenShakeX = screenShakeY = 0;
+    }
+}
+
+// ════════════════════════════════════════════════════════════
+//  SCREENS
+// ════════════════════════════════════════════════════════════
+
+// ── Home button ──
+function drawHomeButton() {
+    const bSize = 40;
+    const bx = 20, by = canvas.height - 60;
+    ctx.save();
+    const grd = ctx.createRadialGradient(bx + bSize/2, by + bSize/2, 0, bx + bSize/2, by + bSize/2, bSize/2);
+    grd.addColorStop(0, 'rgba(255,255,255,0.92)');
+    grd.addColorStop(1, 'rgba(255,240,220,0.92)');
+    ctx.beginPath();
+    ctx.arc(bx + bSize/2, by + bSize/2, bSize/2, 0, Math.PI * 2);
+    ctx.fillStyle = grd;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(230,130,60,0.45)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    const hx = bx + bSize/2, hy = by + bSize/2;
+    ctx.beginPath();
+    ctx.moveTo(hx, hy - 11);
+    ctx.lineTo(hx - 10, hy - 1);
+    ctx.lineTo(hx + 10, hy - 1);
+    ctx.closePath();
+    ctx.fillStyle = PAL.wheelRim;
+    ctx.fill();
+    ctx.fillRect(hx - 7, hy - 1, 14, 12);
+    ctx.fillStyle = PAL.hubLight;
+    ctx.fillRect(hx - 3, hy + 3, 6, 8);
+    ctx.restore();
+}
+
+function isHomeButtonHit(px, py) {
+    const bSize = 40;
+    const bx = 20 + bSize/2, by = canvas.height - 60 + bSize/2;
+    return Math.hypot(px - bx, py - by) <= bSize/2 + 4;
+}
+
+// ── Menu Button ──
+function drawMenuButton(x, y, w, h, text) {
+    const btnGrd = ctx.createLinearGradient(x, y, x, y + h);
+    btnGrd.addColorStop(0, PAL.btnGrd1);
+    btnGrd.addColorStop(1, PAL.btnGrd2);
+    ctx.fillStyle = btnGrd;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 25);
+    ctx.fill();
+    ctx.strokeStyle = PAL.btnBorder;
+    ctx.lineWidth   = 2;
+    ctx.stroke();
+    ctx.font      = `bold ${Math.min(canvas.width * 0.038, 20)}px 'Segoe UI', sans-serif`;
+    ctx.fillStyle = '#fff3e0';
+    ctx.fillText(text, x + w / 2, y + h / 2 + 7);
+}
+
+// ══════════════════════════════
+//  HOME SCREEN
+// ══════════════════════════════
+function drawHome() {
+    applyTheme(1);
+    drawBackground();
+    homeSpinAngle += 0.012;
+    renderWheel(cx(), cy(), WR_BASE(), homeSpinAngle,
+        Array.from({length: 5}, (_, i) => ({ angle: (i / 5) * Math.PI * 2 }))
+    );
+
+    ctx.save();
+    ctx.textAlign = 'center';
+
+    const tSize = Math.min(canvas.width * 0.10, 62);
+    ctx.font = `900 ${tSize}px 'Segoe UI', sans-serif`;
+    ctx.fillStyle   = PAL.textTitle;
+    ctx.shadowColor = 'rgba(200,80,10,0.30)';
+    ctx.shadowBlur  = 28;
+    ctx.fillText('TWISTY', cx(), cy() - WR_BASE() - 80);
+    ctx.fillStyle   = PAL.textTitle2;
+    ctx.fillText('ARROW', cx(), cy() - WR_BASE() - 80 + tSize * 1.05);
+    ctx.shadowBlur  = 0;
+
+    ctx.font      = `${Math.min(canvas.width * 0.036, 20)}px 'Segoe UI', sans-serif`;
+    ctx.fillStyle = PAL.textSub;
+    ctx.fillText('Tap to shoot — don\'t hit the arrows!', cx(), cy() + WR_BASE() + 50);
+
+    // High score
+    if (highScore > 0) {
+        ctx.font      = `bold ${Math.min(canvas.width * 0.032, 17)}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle = PAL.textAccent;
+        ctx.fillText(`🏆 High Score: ${highScore}`, cx(), cy() + WR_BASE() + 74);
+    }
+
+    // Difficulty selector
+    const diffLabels = ['🐢  EASY', '⚔️  NORMAL', '🔥  HARD'];
+    const dBtnW = 100, dBtnH = 36, dGap = 8;
+    const dTotalW = dBtnW * 3 + dGap * 2;
+    const dStartX = cx() - dTotalW / 2;
+    const dBtnY   = cy() + WR_BASE() + (highScore > 0 ? 90 : 78);
+    for (let di = 0; di < 3; di++) {
+        const dx = dStartX + di * (dBtnW + dGap);
+        const selected = di === difficulty;
+        ctx.beginPath();
+        ctx.roundRect(dx, dBtnY, dBtnW, dBtnH, 10);
+        if (selected) {
+            const dGrd = ctx.createLinearGradient(dx, dBtnY, dx, dBtnY + dBtnH);
+            dGrd.addColorStop(0, PAL.btnGrd1);
+            dGrd.addColorStop(1, PAL.btnGrd2);
+            ctx.fillStyle = dGrd;
+        } else {
+            ctx.fillStyle = 'rgba(180,140,100,0.15)';
+        }
+        ctx.fill();
+        ctx.strokeStyle = selected ? PAL.btnBorder : 'rgba(180,140,100,0.28)';
+        ctx.lineWidth = selected ? 2 : 1.2;
+        ctx.stroke();
+        ctx.font      = `bold ${Math.min(canvas.width * 0.030, 15)}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle = selected ? '#fff3e0' : PAL.textSub;
+        ctx.globalAlpha = selected ? 1 : 0.55;
+        ctx.fillText(diffLabels[di], dx + dBtnW / 2, dBtnY + dBtnH * 0.68);
+        ctx.globalAlpha = 1;
+    }
+
+    // Buttons
+    const btnW = 170, btnH = 48, gap = 14;
+    const totalW = btnW * 2 + gap;
+    const startX = cx() - totalW / 2;
+    const btnY   = cy() + WR_BASE() + (highScore > 0 ? 142 : 130);
+
+    const pulse = 0.8 + 0.2 * Math.sin(Date.now() / 380);
+    ctx.globalAlpha = pulse;
+    drawMenuButton(startX, btnY, btnW, btnH, '▶  PLAY');
+    ctx.globalAlpha = 1;
+
+    drawMenuButton(startX + btnW + gap, btnY, btnW, btnH, '📋  LEVELS');
+
+    // Endless mode button (if unlocked)
+    if (maxUnlockedLevel > 50) {
+        const ebW = 200, ebH = 46;
+        const ebX = cx() - ebW/2, ebY = btnY + btnH + 16;
+        drawMenuButton(ebX, ebY, ebW, ebH, '🌌  ENDLESS');
+    }
+
+    // Tutorial link
+    const tutY = btnY + btnH + (maxUnlockedLevel > 50 ? 72 : 34);
+    ctx.font      = `bold ${Math.min(canvas.width * 0.034, 18)}px 'Segoe UI', sans-serif`;
+    ctx.fillStyle = PAL.textAccent;
+    ctx.globalAlpha = 0.8;
+    ctx.fillText('📖 Tutorial', cx(), tutY);
+    ctx.globalAlpha = 1;
+
+    ctx.restore();
+}
+
+// ══════════════════════════════
+//  LEVEL SELECT
+// ══════════════════════════════
+function drawLevelSelect() {
+    drawBackground();
+    ctx.save();
+    ctx.textAlign = 'center';
+
+    const tSize = Math.min(canvas.width * 0.07, 42);
+    ctx.font      = `900 ${tSize}px 'Segoe UI', sans-serif`;
+    ctx.fillStyle = PAL.textTitle;
+    ctx.shadowColor = 'rgba(200,80,10,0.25)';
+    ctx.shadowBlur  = 20;
+    ctx.fillText('SELECT LEVEL', cx(), 60);
+    ctx.shadowBlur  = 0;
+
+    // Theme label
+    const themeNames = ['☀️ Warm Sunset  1-10', '🌊 Ocean Teal  11-20', '🌅 Golden Hour  21-30',
+                        '🌹 Deep Rose  31-40', '👑 Royal Purple  41-50'];
+
+    const cols     = 5;
+    const totalLvl = 50;
+    const cellSize = Math.min((canvas.width - 60) / cols, 64);
+    const gridW    = cols * cellSize;
+    const startX   = cx() - gridW / 2;
+
+    // Scrollable area
+    const maxScroll = Math.max(0, Math.ceil(totalLvl / cols) * cellSize + 200 - (canvas.height - 120));
+    levelSelectScroll = Math.max(0, Math.min(levelSelectScroll, maxScroll));
+
+    const startY = 85 - levelSelectScroll;
+
+    let lastTheme = -1;
+    for (let i = 0; i < totalLvl; i++) {
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        const lvl = i + 1;
+
+        // Theme divider
+        const thIdx = getThemeIndex(lvl);
+        if (thIdx !== lastTheme) {
+            lastTheme = thIdx;
+            const divY = startY + row * cellSize - 4;
+            if (divY > 50 && divY < canvas.height - 20) {
+                ctx.font      = `bold ${Math.min(canvas.width * 0.028, 14)}px 'Segoe UI', sans-serif`;
+                ctx.fillStyle = THEMES[thIdx].textAccent;
+                ctx.globalAlpha = 0.7;
+                ctx.fillText(themeNames[thIdx] || '', cx(), divY);
+                ctx.globalAlpha = 1;
+            }
+        }
+
+        const lx  = startX + col * cellSize + cellSize / 2;
+        const ly  = startY + row * cellSize + cellSize / 2 + 14;
+
+        if (ly < 40 || ly > canvas.height - 20) continue; // clip
+
+        const unlocked = lvl <= maxUnlockedLevel;
+        const theme    = THEMES[getThemeIndex(lvl)];
+
+        ctx.beginPath();
+        ctx.roundRect(lx - cellSize * 0.42, ly - cellSize * 0.42, cellSize * 0.84, cellSize * 0.84, 10);
+        if (unlocked) {
+            const cGrd = ctx.createLinearGradient(lx, ly - cellSize/2, lx, ly + cellSize/2);
+            cGrd.addColorStop(0, theme.btnGrd1);
+            cGrd.addColorStop(1, theme.btnGrd2);
+            ctx.fillStyle = cGrd;
+        } else {
+            ctx.fillStyle = 'rgba(200,180,160,0.25)';
+        }
+        ctx.fill();
+        ctx.strokeStyle = unlocked ? theme.btnBorder : 'rgba(180,160,140,0.2)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.font      = `bold ${cellSize * 0.32}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle = unlocked ? '#fff3e0' : 'rgba(160,140,120,0.4)';
+        ctx.fillText(unlocked ? lvl : '🔒', lx, ly + cellSize * 0.08);
+
+        // Stars
+        if (unlocked && levelStars.has(lvl)) {
+            const st = levelStars.get(lvl);
+            const starStr = '★'.repeat(st) + '☆'.repeat(3 - st);
+            ctx.font = `${cellSize * 0.16}px 'Segoe UI', sans-serif`;
+            ctx.fillStyle = '#ffcc00';
+            ctx.fillText(starStr, lx, ly + cellSize * 0.32);
+        }
+    }
+
+    // Back button
+    const bbW = 160, bbH = 44;
+    const bbX = cx() - bbW/2;
+    const bbY = canvas.height - 70;
+    drawMenuButton(bbX, bbY, bbW, bbH, '🏠  HOME');
+
+    // Keys in pocket indicator
+    if (keys > 0) {
+        ctx.save();
+        ctx.textAlign = 'right';
+        ctx.font = `bold ${Math.min(canvas.width * 0.034, 17)}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle = '#d4a820';
+        ctx.shadowColor = 'rgba(200,140,0,0.35)';
+        ctx.shadowBlur  = 8;
+        ctx.fillText(`🔑 ×${keys}`, canvas.width - 18, 56);
+        ctx.shadowBlur  = 0;
+        ctx.restore();
+    }
+
+    // Chests (one per milestone row, to the right of the grid)
+    const milestones = [5,10,15,20,25,30,35,40,45,50];
+    const chestW = Math.min(cellSize * 0.72, 44), chestH = chestW * 0.78;
+    const chestX = startX + gridW + 6;
+    for (const ms of milestones) {
+        const row  = Math.floor((ms - 1) / cols);
+        const cy2  = startY + row * cellSize + cellSize / 2 + 14;
+        if (cy2 < 40 || cy2 > canvas.height - 20) continue;
+        const unlocked = ms < maxUnlockedLevel || (ms === maxUnlockedLevel && ms % 5 === 0 && maxUnlockedLevel > ms - 1);
+        // A chest is unlocked when the player has passed that milestone level
+        const passed = maxUnlockedLevel > ms;
+        const opened  = openedChests.has(ms);
+        drawChest(chestX, cy2 - chestH / 2, chestW, chestH, passed, opened, keys > 0);
+    }
+
+    ctx.restore();
+}
+
+// ════════════════════════════════════════════════════════════
+//  CHEST DRAWING HELPER
+// ════════════════════════════════════════════════════════════
+function drawChest(x, y, w, h, passed, opened, hasKey) {
+    ctx.save();
+    const locked = !passed;
+    const alpha  = locked ? 0.28 : 1;
+    ctx.globalAlpha = alpha;
+
+    // Glow if ready to open
+    if (passed && !opened && hasKey) {
+        const pulse = 0.5 + 0.5 * Math.abs(Math.sin(Date.now() / 500));
+        ctx.shadowColor = 'rgba(255,200,0,0.8)';
+        ctx.shadowBlur  = 12 * pulse;
+    }
+
+    // Chest body
+    const bodyH = h * 0.55;
+    const bodyY = y + h * 0.45;
+    const bodyGrd = ctx.createLinearGradient(x, bodyY, x, bodyY + bodyH);
+    if (opened) {
+        bodyGrd.addColorStop(0, '#b08860');
+        bodyGrd.addColorStop(1, '#7a5a38');
+    } else if (locked) {
+        bodyGrd.addColorStop(0, '#aaa090');
+        bodyGrd.addColorStop(1, '#787060');
+    } else {
+        bodyGrd.addColorStop(0, '#c8903a');
+        bodyGrd.addColorStop(1, '#8a5a18');
+    }
+    ctx.beginPath();
+    ctx.roundRect(x, bodyY, w, bodyH, [0, 0, 5, 5]);
+    ctx.fillStyle = bodyGrd;
+    ctx.fill();
+    ctx.strokeStyle = opened ? '#7a5030' : locked ? '#707060' : '#6a3808';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Chest lid
+    const lidH = h * 0.40;
+    const lidY = opened ? y - lidH * 0.6 : y;
+    const lidGrd = ctx.createLinearGradient(x, lidY, x, lidY + lidH);
+    if (opened) {
+        lidGrd.addColorStop(0, '#c8a870');
+        lidGrd.addColorStop(1, '#9a7040');
+    } else if (locked) {
+        lidGrd.addColorStop(0, '#c0b8a8');
+        lidGrd.addColorStop(1, '#909080');
+    } else {
+        lidGrd.addColorStop(0, '#e0a848');
+        lidGrd.addColorStop(1, '#a87028');
+    }
+    ctx.beginPath();
+    ctx.roundRect(x, lidY, w, lidH, [5, 5, 0, 0]);
+    ctx.fillStyle = lidGrd;
+    ctx.fill();
+    ctx.strokeStyle = opened ? '#7a5030' : locked ? '#707060' : '#6a3808';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    // Metal band across join
+    const bandY = opened ? bodyY - 3 : bodyY - 3;
+    ctx.beginPath();
+    ctx.rect(x + 2, bandY, w - 4, 6);
+    ctx.fillStyle = opened ? '#b09060' : locked ? '#909080' : '#c8a030';
+    ctx.fill();
+
+    // Lock or open emoji indicator
+    ctx.shadowBlur = 0;
+    ctx.font = `${w * 0.38}px serif`;
+    ctx.textAlign    = 'center';
+    ctx.textBaseline = 'middle';
+    if (opened) {
+        ctx.fillText('💌', x + w / 2, bodyY + bodyH * 0.5);
+    } else if (locked) {
+        ctx.fillText('🔒', x + w / 2, bodyY + bodyH * 0.5);
+    } else {
+        ctx.fillText(hasKey ? '🔑' : '🔐', x + w / 2, bodyY + bodyH * 0.5);
+    }
+    ctx.textBaseline = 'alphabetic';
+    ctx.globalAlpha  = 1;
+    ctx.restore();
+}
+
+// ══════════════════════════════
+//  CHEST UNLOCK ANIMATION
+// ══════════════════════════════
+function drawChestUnlock() {
+    applyTheme(chestUnlockMilestone);
+    drawBackground();
+    chestUnlockFrame++;
+
+    const f      = chestUnlockFrame;
+    const CX     = cx();
+    const CY     = cy();
+    const cw     = Math.min(canvas.width * 0.55, 220);
+    const ch2    = cw * 0.78;
+    const chestX = CX - cw / 2;
+    const chestY = CY - ch2 / 2 + 20;
+
+    // ── Phase 1 (f 0-50): key flies down from top toward chest ──
+    // ── Phase 2 (f 50-80): key inserts, chest shakes ──
+    // ── Phase 3 (f 80-120): lid pops open, sparkles burst ──
+    // ── Phase 4 (f 120-160): glow + tap hint ──
+
+    const PHASE1_END = 55;
+    const PHASE2_END = 85;
+    const PHASE3_END = 130;
+
+    // Title
+    ctx.save();
+    ctx.textAlign = 'center';
+    const titleAlpha = Math.min(1, f / 20);
+    ctx.globalAlpha  = titleAlpha;
+    ctx.font         = `900 ${Math.min(canvas.width * 0.065, 36)}px 'Segoe UI', sans-serif`;
+    ctx.fillStyle    = PAL.textTitle;
+    ctx.shadowColor  = 'rgba(180,30,80,0.35)';
+    ctx.shadowBlur   = 18;
+    ctx.fillText('🏅 MILESTONE REWARD! 🏅', CX, CY - ch2 / 2 - 28);
+    ctx.shadowBlur   = 0;
+    ctx.globalAlpha  = 1;
+
+    // ─ Chest body (always visible) ─
+    const lidOpen  = f >= PHASE3_END;
+    const shakeAmt = (f >= PHASE1_END && f < PHASE3_END)
+        ? Math.sin(f * 1.4) * Math.max(0, (PHASE2_END - f) / 10) * 5 : 0;
+
+    ctx.save();
+    ctx.translate(shakeAmt, 0);
+    drawChest(chestX, chestY, cw, ch2, true, lidOpen, true);
+    ctx.restore();
+
+    // ─ Phase 1: Animated key flying down ─
+    if (f < PHASE1_END) {
+        const t   = f / PHASE1_END;          // 0→1
+        const ease = 1 - Math.pow(1 - t, 3); // ease-in-cubic
+        const keyStartY = CY - canvas.height * 0.4;
+        const keyEndY   = chestY + ch2 * 0.5;
+        const keyX = CX;
+        const keyY = keyStartY + (keyEndY - keyStartY) * ease;
+        const rot  = t * Math.PI * 2.5;
+        const ks   = Math.min(canvas.width * 0.12, 56) * (0.6 + 0.4 * ease);
+        ctx.save();
+        ctx.translate(keyX, keyY);
+        ctx.rotate(rot);
+        ctx.font         = `${ks}px serif`;
+        ctx.textAlign    = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.shadowColor  = 'rgba(255,180,0,0.6)';
+        ctx.shadowBlur   = 14;
+        ctx.fillText('🔑', 0, 0);
+        ctx.shadowBlur   = 0;
+        ctx.restore();
+    }
+
+    // ─ Phase 2: key inserted (small at chest center) ─
+    if (f >= PHASE1_END && f < PHASE2_END) {
+        const t2 = 1 - (f - PHASE1_END) / (PHASE2_END - PHASE1_END);
+        const ks2 = Math.min(canvas.width * 0.08, 38) * t2;
+        ctx.save();
+        ctx.translate(shakeAmt, 0);
+        ctx.font         = `${ks2}px serif`;
+        ctx.textAlign    = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.globalAlpha  = t2;
+        ctx.fillText('🔑', CX, chestY + ch2 * 0.55);
+        ctx.globalAlpha  = 1;
+        ctx.restore();
+    }
+
+    // ─ Phase 3: sparkle burst when lid pops ─
+    if (f === PHASE3_END) {
+        for (let i = 0; i < 60; i++) {
+            const a = Math.random() * Math.PI * 2;
+            const s = 2 + Math.random() * 5;
+            const colors = PAL.particlesScore.concat(['#fff700','#ffcc00','#ff88cc','#ff4488']);
+            particles.push({
+                x: CX, y: chestY + ch2 * 0.3,
+                vx: Math.cos(a) * s, vy: Math.sin(a) * s - 2,
+                life: 1, decay: 0.016 + Math.random() * 0.018,
+                r: (4 + Math.random() * 6),
+                color: colors[Math.floor(Math.random() * colors.length)],
+            });
+        }
+        spawnRingSpark(CX, chestY + ch2 * 0.3, cw * 0.6);
+    }
+
+    tickParticles();
+    tickSparkles();
+    drawParticles();
+    drawSparkles();
+
+    // ─ Phase 4: tap hint ─
+    if (f >= PHASE3_END) {
+        const pulse = 0.55 + 0.45 * Math.abs(Math.sin(f * 0.07));
+        ctx.save();
+        ctx.textAlign   = 'center';
+        ctx.globalAlpha = pulse;
+        ctx.font        = `bold ${Math.min(canvas.width * 0.038, 20)}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle   = PAL.textAccent;
+        ctx.fillText('Tap to read your letter 💌', CX, chestY + ch2 + 54);
+        ctx.globalAlpha = 1;
+
+        // Key count update
+        ctx.font      = `bold ${Math.min(canvas.width * 0.034, 17)}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle = '#d4a820';
+        ctx.textAlign = 'right';
+        ctx.fillText(`🔑 ×${keys}`, canvas.width - 18, 38);
+        ctx.restore();
+    }
+
+    ctx.restore();
+
+    // Auto-advance after a long wait (200 frames)
+    if (f >= 200) {
+        _openChestLetter(chestUnlockMilestone);
+    }
+}
+
+function _openChestLetter(ms) {
+    if (!openedChests.has(ms)) {
+        keys--;  // spend key only on first open
+    }
+    openedChests.add(ms);
+    saveProgress();
+    loveLetterLevel           = ms;
+    letterPhase               = 0;
+    letterBounce              = 0;
+    loveLetterFromLevelSelect = true;
+    state = GS.LOVE_LETTER;
+}
+
+// ══════════════════════════════
+//  RULES SCREEN
+// ══════════════════════════════
+function drawRules() {
+    applyTheme(1);
+    drawBackground();
+    ctx.save();
+    ctx.textAlign = 'center';
+
+    const tY = 60;
+    ctx.font = `900 ${Math.min(canvas.width * 0.08, 44)}px 'Segoe UI', sans-serif`;
+    ctx.fillStyle   = PAL.textTitle;
+    ctx.shadowColor = 'rgba(180,30,80,0.30)';
+    ctx.shadowBlur  = 22;
+    ctx.fillText('💘 HOW TO PLAY 💘', cx(), tY);
+    ctx.shadowBlur  = 0;
+
+    const rules = [
+        ['🏹', 'Tap / click anywhere to shoot an arrow upward.'],
+        ['🎯', 'Land your arrows onto the spinning wheel.'],
+        ['💥', 'Don\'t hit arrows already stuck — you\'ll lose a life!'],
+        ['❤️', 'Easy: 3 lives  |  Normal: 2 lives  |  Hard: 1 life'],
+        ['✅', 'Stick the required number of arrows to clear the level.'],
+        ['💌', 'A love letter arrives every 5 levels — read it! 💕'],
+        ['⏭️', 'Skip a level after 3 failed attempts (password after Lvl 25).'],
+        ['⭐', 'Clear fast for more stars. Hit bonus zones for extra points!'],
+    ];
+
+    const lineH = Math.min(canvas.height * 0.085, 58);
+    const startY = tY + 44;
+    const fs = Math.min(canvas.width * 0.034, 17);
+
+    for (let i = 0; i < rules.length; i++) {
+        const [icon, text] = rules[i];
+        const y = startY + i * lineH;
+        // Card background
+        const cw = Math.min(canvas.width * 0.88, 520);
+        const ch = lineH - 8;
+        ctx.beginPath();
+        ctx.roundRect(cx() - cw/2, y - ch * 0.72, cw, ch, 12);
+        ctx.fillStyle = 'rgba(255,200,220,0.22)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(220,80,120,0.18)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.font = `${Math.min(canvas.width * 0.042, 22)}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle = PAL.textAccent;
+        ctx.textAlign = 'left';
+        const cx0 = cx() - cw/2 + 14;
+        ctx.fillText(icon, cx0, y - ch * 0.72 + ch * 0.65);
+        ctx.font = `${fs}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle = PAL.textSub;
+        ctx.fillText(text, cx0 + 30, y - ch * 0.72 + ch * 0.65);
+        ctx.textAlign = 'center';
+    }
+
+    // Start button
+    const bw = 220, bh = 52;
+    const bx = cx() - bw/2;
+    const by = startY + rules.length * lineH + 8;
+    const pulse = 0.82 + 0.18 * Math.sin(Date.now() / 380);
+    ctx.globalAlpha = pulse;
+    drawMenuButton(bx, by, bw, bh, '💖  LET\'S PLAY!');
+    ctx.globalAlpha = 1;
+
+    ctx.restore();
+}
+
+// ══════════════════════════════
+//  LOVE LETTER SCREEN
+// ══════════════════════════════
+function drawLoveLetter() {
+    drawBackground();
+    ctx.save();
+    ctx.textAlign = 'center';
+    letterBounce = (letterBounce + 0.045) % (Math.PI * 2);
+    const letter = getLetterForMilestone(loveLetterLevel);
+    if (!letter) { state = GS.PLAYING; startLevel(loveLetterLevel + 1); ctx.restore(); return; }
+
+    const cw = Math.min(canvas.width * 0.88, 480);
+    const bounce = Math.sin(letterBounce) * 4;
+
+    if (letterPhase === 0) {
+        // ── Draw fancy envelope ──
+        const ew = cw, eh = ew * 0.65;
+        const ex = cx() - ew/2, ey = cy() - eh/2 + bounce;
+
+        // Shadow
+        ctx.save();
+        ctx.shadowColor = 'rgba(180,30,80,0.28)';
+        ctx.shadowBlur  = 28;
+
+        // Envelope body
+        const envGrd = ctx.createLinearGradient(ex, ey, ex, ey + eh);
+        envGrd.addColorStop(0, '#fff0f4');
+        envGrd.addColorStop(1, '#ffc8d8');
+        ctx.beginPath();
+        ctx.roundRect(ex, ey, ew, eh, 14);
+        ctx.fillStyle = envGrd;
+        ctx.fill();
+        ctx.strokeStyle = '#e04070';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+        ctx.restore();
+
+        // Envelope flap (open triangle at top)
+        ctx.beginPath();
+        ctx.moveTo(ex, ey);
+        ctx.lineTo(cx(), ey + eh * 0.44);
+        ctx.lineTo(ex + ew, ey);
+        ctx.closePath();
+        ctx.fillStyle = '#ffd8e8';
+        ctx.fill();
+        ctx.strokeStyle = '#e04070';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // V-flap bottom fold lines
+        ctx.beginPath();
+        ctx.moveTo(ex, ey + eh);
+        ctx.lineTo(cx(), ey + eh * 0.56);
+        ctx.lineTo(ex + ew, ey + eh);
+        ctx.strokeStyle = 'rgba(220,80,120,0.30)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        // Wax seal
+        const sx = cx(), sy = ey + eh * 0.56;
+        const sealGrd = ctx.createRadialGradient(sx, sy, 0, sx, sy, 22);
+        sealGrd.addColorStop(0, '#ff6090');
+        sealGrd.addColorStop(1, '#c02050');
+        ctx.beginPath();
+        ctx.arc(sx, sy, 22, 0, Math.PI * 2);
+        ctx.fillStyle = sealGrd;
+        ctx.fill();
+        ctx.font = '20px serif';
+        ctx.fillStyle = '#fff0f4';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('♥', sx, sy);
+        ctx.textBaseline = 'alphabetic';
+
+        // Floating love emojis around envelope
+        const emojis = ['💕','🌹','💖','💌','✨','💗'];
+        for (let i = 0; i < emojis.length; i++) {
+            const ea = (i / emojis.length) * Math.PI * 2 + letterBounce;
+            const er = ew * 0.52;
+            const emx = cx() + Math.cos(ea) * er;
+            const emy = cy() + Math.sin(ea) * (er * 0.38) + bounce;
+            ctx.font = `${Math.min(canvas.width * 0.045, 24)}px serif`;
+            ctx.globalAlpha = 0.55 + 0.45 * Math.abs(Math.sin(ea));
+            ctx.fillText(emojis[i], emx, emy);
+            ctx.globalAlpha = 1;
+        }
+
+        // Label
+        ctx.font = `bold ${Math.min(canvas.width * 0.038, 20)}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle = PAL.textTitle;
+        ctx.fillText('💌 A letter has arrived…', cx(), ey - 28 + bounce);
+
+        // Tap hint
+        const pulse = 0.55 + 0.45 * Math.abs(Math.sin(letterBounce * 2));
+        ctx.globalAlpha = pulse;
+        ctx.font = `${Math.min(canvas.width * 0.033, 17)}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle = PAL.textAccent;
+        ctx.fillText('Tap to open ✉️', cx(), ey + eh + 36);
+        ctx.globalAlpha = 1;
+
+    } else {
+        // ── Letter content ──
+        const ch = Math.min(canvas.height * 0.80, 560);
+        const cy0 = cy() - ch/2;
+
+        // Paper card
+        ctx.save();
+        ctx.shadowColor = 'rgba(180,30,80,0.20)';
+        ctx.shadowBlur  = 20;
+        ctx.beginPath();
+        ctx.roundRect(cx() - cw/2, cy0, cw, ch, 16);
+        const paperGrd = ctx.createLinearGradient(cx() - cw/2, cy0, cx() + cw/2, cy0 + ch);
+        paperGrd.addColorStop(0, '#fff8fa');
+        paperGrd.addColorStop(1, '#ffe8f0');
+        ctx.fillStyle = paperGrd;
+        ctx.fill();
+        ctx.strokeStyle = '#e04070';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+        ctx.restore();
+
+        // Pink ruled lines
+        ctx.save();
+        ctx.globalAlpha = 0.12;
+        const lineSpacing = 22;
+        for (let ly = cy0 + 40; ly < cy0 + ch - 20; ly += lineSpacing) {
+            ctx.beginPath();
+            ctx.moveTo(cx() - cw/2 + 18, ly);
+            ctx.lineTo(cx() + cw/2 - 18, ly);
+            ctx.strokeStyle = '#e04070';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+        ctx.restore();
+
+        // Rose emoji top-right corner
+        ctx.font = `${Math.min(canvas.width * 0.06, 30)}px serif`;
+        ctx.fillText('🌹', cx() + cw/2 - 30, cy0 + 34);
+
+        // Letter lines
+        const fs2 = Math.min(canvas.width * 0.030, 15);
+        const lineH2 = fs2 * 1.65;
+        const textX = cx();
+        let textY = cy0 + 38;
+        ctx.textAlign = 'center';
+
+        for (const line of letter.lines) {
+            if (line === '') { textY += lineH2 * 0.6; continue; }
+            const isHeader = line.startsWith('My beloved');
+            const isSig    = line.startsWith('   ');
+            ctx.font = isHeader
+                ? `italic bold ${fs2 * 1.15}px Georgia, serif`
+                : isSig
+                ? `italic ${fs2 * 1.05}px Georgia, serif`
+                : `${fs2}px Georgia, serif`;
+            ctx.fillStyle = isHeader ? PAL.textTitle : isSig ? PAL.textAccent : '#5a2038';
+            if (textY < cy0 + ch - 24) ctx.fillText(line.trim(), textX, textY);
+            textY += lineH2;
+        }
+
+        // Continue button
+        const bw2 = 200, bh2 = 46;
+        const bx2 = cx() - bw2/2, by2 = cy0 + ch + 14;
+        const pulse2 = 0.80 + 0.20 * Math.sin(Date.now() / 400);
+        ctx.globalAlpha = pulse2;
+        drawMenuButton(bx2, by2, bw2, bh2, '💝  Continue');
+        ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+}
+
+// ══════════════════════════════
+//  FEATURE TUTORIAL SCREEN
+// ══════════════════════════════
+function drawFeatureTutorial() {
+    drawBackground();
+
+    // Dim overlay
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Card
+    const cardW = Math.min(canvas.width * 0.8, 380);
+    const cardH = 260;
+    const cardX = cx() - cardW / 2;
+    const cardY = cy() - cardH / 2 - 20;
+
+    ctx.beginPath();
+    ctx.roundRect(cardX, cardY, cardW, cardH, 24);
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.fill();
+    ctx.strokeStyle = PAL.wheelRim;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+
+    // "NEW FEATURE!" label
+    ctx.font = `bold 13px 'Segoe UI', sans-serif`;
+    ctx.fillStyle = PAL.textAccent;
+    ctx.letterSpacing = '3px';
+    ctx.fillText('✨ NEW FEATURE ✨', cx(), cardY + 36);
+
+    // Icon
+    if (featureTutorialData) {
+        ctx.font = `${48}px 'Segoe UI', sans-serif`;
+        ctx.fillText(featureTutorialData.icon, cx(), cardY + 90);
+
+        // Title
+        ctx.font = `900 ${Math.min(canvas.width * 0.06, 30)}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle = PAL.textTitle;
+        ctx.fillText(featureTutorialData.title, cx(), cardY + 135);
+
+        // Description (multi-line)
+        ctx.font = `${Math.min(canvas.width * 0.036, 18)}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle = PAL.textSub;
+        const lines = featureTutorialData.desc.split('\n');
+        lines.forEach((line, i) => {
+            ctx.fillText(line, cx(), cardY + 170 + i * 24);
+        });
+    }
+
+    // Tap to start
+    const pulse = 0.6 + 0.4 * Math.sin(Date.now() * 0.005);
+    ctx.globalAlpha = pulse;
+    ctx.font = `bold ${Math.min(canvas.width * 0.04, 20)}px 'Segoe UI', sans-serif`;
+    ctx.fillStyle = PAL.textAccent;
+    ctx.fillText('TAP TO START →', cx(), cardY + cardH - 20);
+    ctx.globalAlpha = 1;
+
+    ctx.restore();
+}
+
+// ══════════════════════════════
+//  PLAYING
+// ══════════════════════════════
+function drawPlaying() {
+    drawBackground();
+
+    // Flash overlay
+    if (flashTimer > 0) {
+        ctx.save();
+        ctx.globalAlpha = (flashTimer / 10) * 0.16;
+        ctx.fillStyle   = PAL.flashColor;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.restore();
+        flashTimer--;
+    }
+
+    ctx.save();
+    ctx.translate(screenShakeX, screenShakeY);
+
+    // ── Speed change mechanic ──
+    if (currentCfg && currentCfg.hasSpeedChange) {
+        speedPhase += 0.02;
+        wheelSpeed = baseWheelSpeed * (1 + currentCfg.speedChangeIntensity * Math.sin(speedPhase));
+    }
+
+    // ── Reverse spin mechanic ──
+    if (currentCfg && currentCfg.hasReverse && reverseCountdown > 0) {
+        reverseCountdown--;
+        if (reverseCountdown <= 0) {
+            baseWheelSpeed *= -1;
+            wheelSpeed = baseWheelSpeed;
+            reverseCountdown = currentCfg.reverseInterval;
+            // Visual feedback
+            spawnRingSpark(cx(), cy(), WR() * 1.15);
+        }
+    }
+
+    // Spin wheel
+    wheelAngle += wheelSpeed;
+    renderWheel(cx(), cy(), WR(), wheelAngle, stuckArrows);
+
+    ctx.restore();
+
+    // Timer
+    if (currentCfg && currentCfg.hasTimer && timerFrames > 0) {
+        timerFrames--;
+        if (timerFrames <= 0 && state === GS.PLAYING) {
+            // Time's up — game over
+            levelFailCount++;
+            bestLevel    = Math.max(bestLevel, level);
+            goShakeTimer = 18;
+            spawnParticles(cx(), cy(), 40, PAL.particlesHit, { speed: 1.2, size: 1.1 });
+            state = GS.GAMEOVER;
+            wheelSpeed *= 0.2;
+            updateHUD();
+            saveProgress();
+        }
+    }
+    drawTimerBar();
+
+    // Combo timer
+    if (comboTimer > 0) comboTimer--;
+    if (comboTimer <= 0) combo = 0;
+
+    // Trails
+    drawTrails();
+
+    // In-flight arrow
+    if (inFlight) {
+        inFlight.x += inFlight.vx;
+        inFlight.y += inFlight.vy;
+        spawnTrail(inFlight.x + (Math.random() - 0.5) * 4, inFlight.y + 14);
+
+        const dist = Math.abs(inFlight.y - cy());
+
+        if (dist <= WR() + 6) {
+            const globalAngle  = Math.atan2(inFlight.y - cy(), inFlight.x - cx());
+            const angleOnWheel = normAngle(globalAngle - wheelAngle + Math.PI / 2);
+
+            if (isCollision(angleOnWheel)) {
+                // ── Lose a life (or Game Over if no lives left) ──
+                lives--;
+                goShakeTimer = 14;
+                spawnParticles(inFlight.x, inFlight.y, 44, PAL.particlesHit, { speed: 1.3, size: 1.2 });
+                spawnScorePopup(inFlight.x, inFlight.y - 30, lives >= 0 ? '❤️ -1 LIFE!' : 'GAME OVER!', '#dd2222');
+                inFlight = null;
+                combo = 0; comboTimer = 0;
+                if (lives < 0) {
+                    levelFailCount++;
+                    bestLevel    = Math.max(bestLevel, level);
+                    state        = GS.GAMEOVER;
+                    wheelSpeed  *= 0.2;
+                    if (score > highScore) highScore = score;
+                    saveProgress();
+                }
+                updateHUD();
+            } else {
+                // ── Stick! ──
+                const hitX = cx() + Math.cos(globalAngle) * WR();
+                const hitY = cy() + Math.sin(globalAngle) * WR();
+
+                // Zone check
+                const zone = getZoneAtAngle(angleOnWheel);
+                let pointsEarned = 100 * level;
+
+                if (zone) {
+                    if (zone.type === 'bonus') {
+                        pointsEarned += 500;
+                        spawnParticles(hitX, hitY, 20, ['#44ff44','#88ff88','#22dd22'], { speed: 1.1 });
+                        spawnScorePopup(hitX, hitY - 20, '+' + (500 + 100 * level), '#22cc22');
+                    } else {
+                        // Penalty — arrow sticks but costs an extra arrow
+                        arrowsLeft = Math.max(0, arrowsLeft - 1); // extra -1
+                        pointsEarned = Math.max(0, pointsEarned - 200);
+                        spawnParticles(hitX, hitY, 15, ['#ff4444','#ff8888','#dd2222'], { speed: 0.8 });
+                        spawnScorePopup(hitX, hitY - 20, '-1 ARROW', '#dd3333');
+                    }
+                }
+
+                // Combo
+                if (comboTimer > 0) {
+                    combo = Math.min(combo + 1, 5);
+                } else {
+                    combo = 1;
+                }
+                comboTimer = 90; // ~1.5 sec at 60fps
+                const comboMult = combo;
+                pointsEarned *= comboMult;
+
+                score += pointsEarned;
+
+                if (!zone || zone.type !== 'penalty') {
+                    const comboText = comboMult > 1 ? ` x${comboMult}` : '';
+                    spawnScorePopup(hitX - 20, hitY - 30, '+' + pointsEarned + comboText, PAL.textAccent);
+                }
+
+                stuckArrows.push({ angle: angleOnWheel, isObstacle: false });
+                spawnParticles(hitX, hitY, 24, PAL.particlesScore, { speed: 0.9 });
+                spawnRingSpark(cx(), cy(), WR() * 1.05);
+                flashTimer    = 10;
+                arrowCooldown = 2;
+                inFlight      = null;
+                arrowsLeft--;
+                updateHUD();
+
+                // Count non-obstacle stuck arrows
+                const playerStuck = stuckArrows.filter(a => !a.isObstacle).length;
+
+                // Check level clear
+                if (playerStuck >= arrowsToStick) {
+                    // Level clear!
+                    maxUnlockedLevel = Math.max(maxUnlockedLevel, level + 1);
+
+                    // Calculate stars
+                    const elapsed = (Date.now() - levelStartTime) / 1000;
+                    let stars = 1;
+                    if (elapsed <= currentCfg.star3time) stars = 3;
+                    else if (elapsed <= currentCfg.star2time) stars = 2;
+                    levelStars.set(level, Math.max(stars, levelStars.get(level) || 0));
+
+                    if (score > highScore) highScore = score;
+                    if (isEndless) endlessHighLevel = Math.max(endlessHighLevel, level);
+
+                    spawnParticles(cx(), cy(), 75, PAL.particlesScore, { speed: 1.5, size: 1.4 });
+                    spawnRingSpark(cx(), cy(), WR() * 1.3);
+
+                    // Milestone check
+                    if (MILESTONE_LEVELS.has(level)) {
+                        milestoneTimer = 100;
+                        spawnMilestoneBurst();
+                    }
+
+                    state           = GS.LEVELCLEAR;
+                    levelClearTimer = MILESTONE_LEVELS.has(level) ? 110 : 78;
+                    saveProgress();
+                } else if (arrowsLeft <= 0) {
+                    // Out of arrows but didn't stick enough — game over
+                    bestLevel    = Math.max(bestLevel, level);
+                    goShakeTimer = 12;
+                    spawnParticles(cx(), cy(), 30, PAL.particlesHit, { speed: 1.0, size: 1.0 });
+                    state = GS.GAMEOVER;
+                    wheelSpeed *= 0.2;
+                    if (score > highScore) highScore = score;
+                    updateHUD();
+                    saveProgress();
+                }
+            }
+        }
+
+        if (inFlight) drawFlightArrow(inFlight);
+    }
+
+    if (arrowCooldown > 0) arrowCooldown--;
+
+    if (!inFlight && arrowCooldown <= 0) drawAimGuide();
+    drawLauncher();
+    drawHomeButton();
+
+    tickTrails();
+    tickParticles();
+    tickSparkles();
+    tickScorePopups();
+    drawParticles();
+    drawSparkles();
+    drawScorePopups();
+}
+
+// ══════════════════════════════
+//  TUTORIAL
+// ══════════════════════════════
+function startTutorial() {
+    state = GS.TUTORIAL;
+    level = 0;
+    tutorialStep = 0;
+    tutorialPromptTimer = 0;
+    arrowsToStick = 3;
+    arrowsLeft    = 3;
+    wheelSpeed    = 0.006;
+    baseWheelSpeed = 0.006;
+    wheelAngle    = 0;
+    stuckArrows   = [];
+    inFlight      = null;
+    arrowCooldown = 0;
+    currentShrink = 1.0;
+    levelZones    = [];
+    timerFrames   = 0;
+    timerTotalFrames = 0;
+    currentCfg    = null;
+    combo = 0; comboTimer = 0;
+    particles = []; trails = []; sparkles = []; scorePopups = [];
+    updateHUD();
+}
+
+function drawTutorial() {
+    drawBackground();
+    tutorialPromptTimer++;
+
+    if (flashTimer > 0) {
+        ctx.save();
+        ctx.globalAlpha = (flashTimer / 10) * 0.16;
+        ctx.fillStyle   = PAL.flashColor;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.restore();
+        flashTimer--;
+    }
+
+    ctx.save();
+    ctx.translate(screenShakeX, screenShakeY);
+    wheelAngle += wheelSpeed;
+    renderWheel(cx(), cy(), WR(), wheelAngle, stuckArrows);
+    ctx.restore();
+
+    drawTrails();
+
+    // Tutorial instruction text
+    ctx.save();
+    ctx.textAlign = 'center';
+    const pulse = 0.6 + 0.4 * Math.sin(tutorialPromptTimer * 0.06);
+
+    if (tutorialStep === 0) {
+        ctx.globalAlpha = pulse;
+        ctx.font      = `bold ${Math.min(canvas.width * 0.045, 26)}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle = PAL.textAccent;
+        ctx.shadowColor = 'rgba(220,100,20,0.3)';
+        ctx.shadowBlur  = 12;
+        ctx.fillText('👆 TAP anywhere to shoot an arrow!', cx(), cy() + WR() + 50);
+        ctx.shadowBlur = 0;
+        ctx.globalAlpha = 0.6;
+        ctx.font      = `${Math.min(canvas.width * 0.032, 17)}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle = PAL.textSub;
+        ctx.fillText('The arrow flies up into the wheel', cx(), cy() + WR() + 78);
+        ctx.globalAlpha = 1;
+        const bounce = Math.sin(tutorialPromptTimer * 0.08) * 6;
+        ctx.font = `28px 'Segoe UI', sans-serif`;
+        ctx.fillText('⬇️', cx(), canvas.height - 70 + bounce);
+    } else if (tutorialStep === 1) {
+        ctx.globalAlpha = pulse;
+        ctx.font      = `bold ${Math.min(canvas.width * 0.045, 26)}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle = PAL.textAccent;
+        ctx.fillText('🎯 Great! Shoot again!', cx(), cy() + WR() + 50);
+        ctx.globalAlpha = 0.6;
+        ctx.font      = `${Math.min(canvas.width * 0.032, 17)}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle = PAL.textSub;
+        ctx.fillText('Don\'t hit the arrows already stuck!', cx(), cy() + WR() + 78);
+        ctx.globalAlpha = 1;
+    } else if (tutorialStep === 2) {
+        ctx.globalAlpha = pulse;
+        ctx.font      = `bold ${Math.min(canvas.width * 0.045, 26)}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle = PAL.textAccent;
+        ctx.fillText('⚡ One more arrow to clear!', cx(), cy() + WR() + 50);
+        ctx.globalAlpha = 0.6;
+        ctx.font      = `${Math.min(canvas.width * 0.032, 17)}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle = PAL.textSub;
+        ctx.fillText('The number in the center shows arrows left', cx(), cy() + WR() + 78);
+        ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+
+    // In-flight arrow (tutorial)
+    if (inFlight) {
+        inFlight.x += inFlight.vx;
+        inFlight.y += inFlight.vy;
+        spawnTrail(inFlight.x + (Math.random() - 0.5) * 4, inFlight.y + 14);
+        const dist = Math.abs(inFlight.y - cy());
+
+        if (dist <= WR() + 6) {
+            const globalAngle  = Math.atan2(inFlight.y - cy(), inFlight.x - cx());
+            const angleOnWheel = normAngle(globalAngle - wheelAngle + Math.PI / 2);
+
+            if (isCollision(angleOnWheel)) {
+                goShakeTimer = 10;
+                spawnParticles(inFlight.x, inFlight.y, 20, PAL.particlesHit, { speed: 0.8 });
+                inFlight = null;
+                arrowsLeft++;
+                updateHUD();
+            } else {
+                stuckArrows.push({ angle: angleOnWheel, isObstacle: false });
+                const hitX = cx() + Math.cos(globalAngle) * WR();
+                const hitY = cy() + Math.sin(globalAngle) * WR();
+                spawnParticles(hitX, hitY, 24, PAL.particlesScore, { speed: 0.9 });
+                spawnRingSpark(cx(), cy(), WR() * 1.05);
+                flashTimer    = 10;
+                arrowCooldown = 2;
+                inFlight      = null;
+                arrowsLeft--;
+                tutorialStep = arrowsToStick - arrowsLeft;
+                if (tutorialStep > 2) tutorialStep = 2;
+                updateHUD();
+
+                if (arrowsLeft <= 0) {
+                    spawnParticles(cx(), cy(), 75, PAL.particlesScore, { speed: 1.5, size: 1.4 });
+                    spawnRingSpark(cx(), cy(), WR() * 1.3);
+                    state           = GS.LEVELCLEAR;
+                    levelClearTimer = 90;
+                    level = 0;
+                }
+            }
+        }
+        if (inFlight) drawFlightArrow(inFlight);
+    }
+
+    if (arrowCooldown > 0) arrowCooldown--;
+    if (!inFlight && arrowCooldown <= 0) drawAimGuide();
+    drawLauncher();
+    drawHomeButton();
+
+    tickTrails();
+    tickParticles();
+    tickSparkles();
+    drawParticles();
+    drawSparkles();
+}
+
+// ══════════════════════════════
+//  LEVEL CLEAR
+// ══════════════════════════════
+function drawLevelClear() {
+    levelClearTimer--;
+    drawBackground();
+    renderWheel(cx(), cy(), WR(), wheelAngle, stuckArrows);
+
+    tickParticles();
+    tickTrails();
+    tickSparkles();
+    tickScorePopups();
+    drawTrails();
+    drawParticles();
+    drawSparkles();
+    drawScorePopups();
+
+    ctx.save();
+    ctx.textAlign = 'center';
+    const progress = Math.min(1, (110 - levelClearTimer) / 14);
+    ctx.globalAlpha = progress;
+
+    // Milestone banner
+    if (MILESTONE_LEVELS.has(level) && milestoneTimer > 0) {
+        milestoneTimer--;
+        const mPulse = 0.7 + 0.3 * Math.sin(Date.now() * 0.008);
+        ctx.globalAlpha = progress * mPulse;
+        ctx.font        = `900 ${Math.min(canvas.width * 0.06, 36)}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle   = '#ffcc00';
+        ctx.shadowColor = 'rgba(255,180,0,0.5)';
+        ctx.shadowBlur  = 25;
+        ctx.fillText('🏅 MILESTONE! 🏅', cx(), cy() - WR() - 105);
+        ctx.fillText('🔑 KEY OBTAINED! 🔑', cx(), cy() - WR() - 62);
+        ctx.shadowBlur  = 0;
+        ctx.globalAlpha = progress;
+    }
+
+    ctx.font        = `900 ${Math.min(canvas.width * 0.08, 48)}px 'Segoe UI', sans-serif`;
+    ctx.fillStyle   = PAL.textTitle;
+    ctx.shadowColor = 'rgba(220,100,20,0.45)';
+    ctx.shadowBlur  = 30;
+    ctx.fillText('LEVEL CLEAR! 🎯', cx(), cy() - WR() - 60);
+    ctx.shadowBlur  = 0;
+
+    // Stars
+    if (levelStars.has(level)) {
+        drawStars(cx(), cy() - WR() - 24, levelStars.get(level), 24);
+    }
+
+    // Score
+    ctx.font      = `bold ${Math.min(canvas.width * 0.04, 22)}px 'Segoe UI', sans-serif`;
+    ctx.fillStyle = PAL.textAccent;
+    ctx.fillText(`Score: ${score}`, cx(), cy() - WR() + 8);
+
+    ctx.font      = `${Math.min(canvas.width * 0.035, 20)}px 'Segoe UI', sans-serif`;
+    ctx.fillStyle = PAL.textSub;
+    ctx.fillText(`Get ready for Level ${level + 1}…`, cx(), cy() - WR() + 36);
+
+    ctx.globalAlpha = 1;
+    ctx.restore();
+
+    drawHomeButton();
+
+    if (levelClearTimer <= 0) {
+        // Award key at milestone levels and show chest unlock animation
+        if (MILESTONE_LEVELS.has(level) && !isEndless) {
+            keys++;
+            chestUnlockMilestone = level;
+            chestUnlockFrame     = 0;
+            // Pre-scroll level select to this row
+            const _cols = 5;
+            const _cell = Math.min((canvas.width - 60) / _cols, 64);
+            const _row  = Math.floor((level - 1) / _cols);
+            levelSelectScroll = Math.max(0, _row * _cell - 60);
+            saveProgress();
+            state = GS.CHEST_UNLOCK;
+        } else {
+            state = GS.PLAYING;
+            startLevel(level + 1);
+        }
+    }
+}
+
+// ══════════════════════════════
+//  GAME OVER
+// ══════════════════════════════
+function drawGameOver() {
+    drawBackground();
+
+    ctx.save();
+    ctx.translate(screenShakeX, screenShakeY);
+    renderWheel(cx(), cy(), WR(), wheelAngle, stuckArrows);
+    ctx.restore();
+
+    tickParticles();
+    tickTrails();
+    tickSparkles();
+    tickScorePopups();
+    drawTrails();
+    drawParticles();
+    drawSparkles();
+    drawScorePopups();
+
+    ctx.save();
+    ctx.textAlign = 'center';
+
+    ctx.font        = `900 ${Math.min(canvas.width * 0.10, 56)}px 'Segoe UI', sans-serif`;
+    ctx.fillStyle   = '#cc3300';
+    ctx.shadowColor = 'rgba(180,40,0,0.40)';
+    ctx.shadowBlur  = 30;
+    ctx.fillText('GAME OVER', cx(), cy() - WR() - 70);
+    ctx.shadowBlur  = 0;
+
+    ctx.font      = `${Math.min(canvas.width * 0.036, 20)}px 'Segoe UI', sans-serif`;
+    ctx.fillStyle = '#a06040';
+    ctx.fillText(`You reached Level ${level}`, cx(), cy() - WR() - 30);
+
+    ctx.font      = `bold ${Math.min(canvas.width * 0.04, 22)}px 'Segoe UI', sans-serif`;
+    ctx.fillStyle = PAL.textAccent;
+    ctx.fillText(`Score: ${score}`, cx(), cy() - WR() - 2);
+
+    if (highScore > 0) {
+        ctx.font = `${Math.min(canvas.width * 0.032, 18)}px 'Segoe UI', sans-serif`;
+        ctx.fillStyle = '#c07830';
+        ctx.fillText(`🏆 Best: ${highScore}  |  Level ${bestLevel}`, cx(), cy() - WR() + 26);
+    }
+
+    // Restart button
+    const bw = 200, bh = 52, bx = cx() - bw / 2, by = cy() + WR() + 40;
+    drawMenuButton(bx, by, bw, bh, '▶  PLAY AGAIN');
+
+    // Retry same level button
+    const rw = 200, rh = 46, rx = cx() - rw / 2, ry = by + bh + 14;
+    drawMenuButton(rx, ry, rw, rh, '🔄  RETRY LEVEL');
+
+    // Skip button (after 3 failures)
+    if (levelFailCount >= 3) {
+        const sw = 200, sh = 46, sx2 = cx() - sw / 2, sy2 = ry + rh + 14;
+        drawMenuButton(sx2, sy2, sw, sh, '⏭️  SKIP LEVEL');
+    }
+
+    ctx.restore();
+    drawHomeButton();
+}
+
+// ════════════════════════════════════════════════════════════
+//  INPUT
+// ════════════════════════════════════════════════════════════
+function goHome() {
+    particles = []; trails = []; sparkles = []; scorePopups = [];
+    inFlight = null;
+    currentShrink = 1.0;
+    levelZones = [];
+    timerFrames = 0; timerTotalFrames = 0;
+    levelFailCount = 0;
+    state = GS.HOME;
+    applyTheme(1);
+    updateHUD();
+}
+
+let touchStartY = 0;
+let isDragging   = false;
+
+function handleInput(e) {
+    e.preventDefault();
+    const px = e.clientX ?? e.touches?.[0]?.clientX ?? cx();
+    const py = e.clientY ?? e.touches?.[0]?.clientY ?? cy();
+
+    // Home button
+    if (state === GS.PLAYING || state === GS.TUTORIAL || state === GS.GAMEOVER || state === GS.LEVELCLEAR) {
+        if (isHomeButtonHit(px, py)) { goHome(); return; }
+    }
+
+    if (state === GS.HOME) {
+        // Difficulty buttons
+        const dBtnW = 100, dBtnH = 36, dGap = 8;
+        const dTotalW = dBtnW * 3 + dGap * 2;
+        const dStartX = cx() - dTotalW / 2;
+        const dBtnY   = cy() + WR_BASE() + (highScore > 0 ? 90 : 78);
+        if (py >= dBtnY && py <= dBtnY + dBtnH) {
+            for (let di = 0; di < 3; di++) {
+                const dx = dStartX + di * (dBtnW + dGap);
+                if (px >= dx && px <= dx + dBtnW) { difficulty = di; return; }
+            }
+        }
+
+        const btnW = 170, btnH = 48, gap = 14;
+        const totalW = btnW * 2 + gap;
+        const startX = cx() - totalW / 2;
+        const btnY   = cy() + WR_BASE() + (highScore > 0 ? 142 : 130);
+
+        // Play
+        if (px >= startX && px <= startX + btnW && py >= btnY && py <= btnY + btnH) {
+            score = 0; combo = 0; comboTimer = 0;
+            state = GS.PLAYING;
+            startLevel(1);
+            return;
+        }
+        // Levels
+        if (px >= startX + btnW + gap && px <= startX + totalW && py >= btnY && py <= btnY + btnH) {
+            levelSelectScroll = 0;
+            state = GS.LEVELSELECT;
+            return;
+        }
+        // Endless
+        if (maxUnlockedLevel > 50) {
+            const ebW = 200, ebH = 46;
+            const ebX = cx() - ebW/2, ebY = btnY + btnH + 16;
+            if (px >= ebX && px <= ebX + ebW && py >= ebY && py <= ebY + ebH) {
+                score = 0; combo = 0; comboTimer = 0;
+                isEndless = true;
+                state = GS.PLAYING;
+                startLevel(51);
+                return;
+            }
+        }
+        // Tutorial
+        const tutY = btnY + btnH + (maxUnlockedLevel > 50 ? 72 : 34);
+        if (py >= tutY - 18 && py <= tutY + 10 && px >= cx() - 80 && px <= cx() + 80) {
+            startTutorial();
+            return;
+        }
+        return;
+    }
+
+    if (state === GS.LEVELSELECT) {
+        // Back button
+        const bbW = 160, bbH = 44, bbX = cx() - bbW/2, bbY = canvas.height - 70;
+        if (px >= bbX && px <= bbX + bbW && py >= bbY && py <= bbY + bbH) {
+            state = GS.HOME;
+            return;
+        }
+
+        // Chest taps
+        const _cols2 = 5;
+        const _cell2 = Math.min((canvas.width - 60) / _cols2, 64);
+        const _gridW2 = _cols2 * _cell2;
+        const _startX2 = cx() - _gridW2 / 2;
+        const _startY2 = 85 - levelSelectScroll;
+        const chestW2 = Math.min(_cell2 * 0.72, 44), chestH2 = chestW2 * 0.78;
+        const chestX2 = _startX2 + _gridW2 + 6;
+        const milestones2 = [5,10,15,20,25,30,35,40,45,50];
+        for (const ms of milestones2) {
+            const row2 = Math.floor((ms - 1) / _cols2);
+            const cy3  = _startY2 + row2 * _cell2 + _cell2 / 2 + 14;
+            if (px >= chestX2 && px <= chestX2 + chestW2 &&
+                py >= cy3 - chestH2 / 2 && py <= cy3 - chestH2 / 2 + chestH2) {
+                const passed = maxUnlockedLevel > ms;
+                const opened = openedChests.has(ms);
+                if (!passed) return;          // level not beaten yet
+                if (opened) {
+                    // Re-read letter for free — no key needed
+                    loveLetterLevel = ms;
+                    letterPhase     = 0;
+                    letterBounce    = 0;
+                    loveLetterFromLevelSelect = true;
+                    state = GS.LOVE_LETTER;
+                    return;
+                }
+                if (keys <= 0) {
+                    spawnScorePopup(px, py - 20, 'Need a 🔑 Key!', '#dd6020');
+                    return;
+                }
+                // Use key, run chest unlock animation
+                chestUnlockMilestone = ms;
+                chestUnlockFrame     = 0;
+                loveLetterFromLevelSelect = true;
+                state = GS.CHEST_UNLOCK;
+                saveProgress();
+                return;
+            }
+        }
+
+        // Level cells
+        const cols     = 5;
+        const totalLvl = 50;
+        const cellSize = Math.min((canvas.width - 60) / cols, 64);
+        const gridW    = cols * cellSize;
+        const gStartX  = cx() - gridW / 2;
+        const startY   = 85 - levelSelectScroll;
+
+        for (let i = 0; i < totalLvl; i++) {
+            const col = i % cols;
+            const row = Math.floor(i / cols);
+            const lx  = gStartX + col * cellSize + cellSize / 2;
+            const ly  = startY + row * cellSize + cellSize / 2 + 14;
+            const half = cellSize * 0.42;
+            const lvl = i + 1;
+            if (lvl <= maxUnlockedLevel && px >= lx - half && px <= lx + half && py >= ly - half && py <= ly + half) {
+                score = 0; combo = 0; comboTimer = 0;
+                state = GS.PLAYING;
+                startLevel(lvl);
+                return;
+            }
+        }
+        return;
+    }
+
+    if (state === GS.RULES) {
+        // Any tap advances to HOME (button or anywhere)
+        const lineH = Math.min(canvas.height * 0.085, 58);
+        const startY = 60 + 44;
+        const rulesCount = 8;
+        const bw = 220, bh = 52;
+        const bx = cx() - bw/2;
+        const by = startY + rulesCount * lineH + 8;
+        // Accept tap on button OR anywhere below the rules
+        if (py >= by - 20 || py >= startY + rulesCount * lineH - 10) {
+            state = GS.HOME;
+        }
+        return;
+    }
+
+    if (state === GS.LOVE_LETTER) {
+        if (letterPhase === 0) {
+            letterPhase = 1;  // open envelope
+        } else {
+            // Mark chest as opened
+            openedChests.add(loveLetterLevel);
+            saveProgress();
+            if (loveLetterFromLevelSelect) {
+                loveLetterFromLevelSelect = false;
+                state = GS.LEVELSELECT;
+            } else {
+                state = GS.PLAYING;
+                startLevel(loveLetterLevel + 1);
+            }
+        }
+        return;
+    }
+
+    if (state === GS.CHEST_UNLOCK) {
+        // Skip animation early only after lid has popped
+        if (chestUnlockFrame >= 130) {
+            _openChestLetter(chestUnlockMilestone);
+        }
+        return;
+    }
+
+    if (state === GS.FEATURE_TUTORIAL) {
+        startLevelAfterTutorial();
+        return;
+    }
+
+    if (state === GS.PLAYING) {
+        shoot();
+        return;
+    }
+
+    if (state === GS.TUTORIAL) {
+        shoot();
+        return;
+    }
+
+    if (state === GS.GAMEOVER) {
+        // Play Again
+        const bw = 200, bh = 52, bx = cx() - bw / 2, by = cy() + WR() + 40;
+        if (px >= bx && px <= bx + bw && py >= by && py <= by + bh) {
+            particles = []; trails = []; sparkles = []; scorePopups = [];
+            score = 0; combo = 0; comboTimer = 0;
+            state = GS.PLAYING;
+            startLevel(1);
+            return;
+        }
+        // Retry Level
+        const rw = 200, rh = 46, rx = cx() - rw / 2, ry = by + bh + 14;
+        if (px >= rx && px <= rx + rw && py >= ry && py <= ry + rh) {
+            particles = []; trails = []; sparkles = []; scorePopups = [];
+            score = 0; combo = 0; comboTimer = 0;
+            state = GS.PLAYING;
+            startLevel(level);
+            return;
+        }
+        // Skip Level (after 3 fails)
+        if (levelFailCount >= 3) {
+            const sw = 200, sh = 46, sx2 = cx() - sw / 2, sy2 = ry + rh + 14;
+            if (px >= sx2 && px <= sx2 + sw && py >= sy2 && py <= sy2 + sh) {
+                if (level > 25) {
+                    const pwd = getSkipPassword(level);
+                    const entered = prompt(`🔐 Enter password to skip Level ${level}:`);
+                    if ((entered || '').trim().toUpperCase() !== pwd) {
+                        alert('❌ Wrong password. Keep fighting, my Queen! 💪');
+                        return;
+                    }
+                }
+                // Skip: unlock next level, count as cleared (no stars)
+                maxUnlockedLevel = Math.max(maxUnlockedLevel, level + 1);
+                levelFailCount = 0;
+                particles = []; trails = []; sparkles = []; scorePopups = [];
+                score = 0; combo = 0; comboTimer = 0;
+                saveProgress();
+                state = GS.PLAYING;
+                startLevel(level + 1);
+                return;
+            }
+        }
+    }
+}
+
+// Scroll support for level select
+function handleScroll(e) {
+    if (state === GS.LEVELSELECT) {
+        levelSelectScroll += e.deltaY * 0.5;
+        const cols = 5, totalLvl = 50;
+        const cellSize = Math.min((canvas.width - 60) / cols, 64);
+        const maxScroll = Math.max(0, Math.ceil(totalLvl / cols) * cellSize + 200 - (canvas.height - 120));
+        levelSelectScroll = Math.max(0, Math.min(levelSelectScroll, maxScroll));
+    }
+}
+
+function handleTouchStart(e) {
+    if (state === GS.LEVELSELECT) {
+        touchStartY = e.touches[0].clientY;
+        isDragging = false;
+    }
+}
+
+function handleTouchMove(e) {
+    if (state === GS.LEVELSELECT) {
+        const dy = touchStartY - e.touches[0].clientY;
+        if (Math.abs(dy) > 5) isDragging = true;
+        levelSelectScroll += dy * 0.6;
+        touchStartY = e.touches[0].clientY;
+        const cols = 5, totalLvl = 50;
+        const cellSize = Math.min((canvas.width - 60) / cols, 64);
+        const maxScroll = Math.max(0, Math.ceil(totalLvl / cols) * cellSize + 200 - (canvas.height - 120));
+        levelSelectScroll = Math.max(0, Math.min(levelSelectScroll, maxScroll));
+        e.preventDefault();
+    }
+}
+
+canvas.addEventListener('click',      handleInput);
+canvas.addEventListener('touchstart', (e) => {
+    handleTouchStart(e);
+    if (!isDragging) handleInput(e);
+}, { passive: false });
+canvas.addEventListener('touchmove', handleTouchMove, { passive: false });
+canvas.addEventListener('touchend', (e) => {
+    if (isDragging) { isDragging = false; return; }
+    // Input already handled on touchstart
+}, { passive: false });
+canvas.addEventListener('wheel', handleScroll, { passive: true });
+
+// ════════════════════════════════════════════════════════════
+//  GAME LOOP
+// ════════════════════════════════════════════════════════════
+function loop() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    applyShake();
+
+    switch (state) {
+        case GS.RULES:            drawRules();           break;
+        case GS.HOME:             drawHome();            break;
+        case GS.PLAYING:          drawPlaying();         break;
+        case GS.LEVELCLEAR:       drawLevelClear();      break;
+        case GS.GAMEOVER:         drawGameOver();        break;
+        case GS.LEVELSELECT:      drawLevelSelect();     break;
+        case GS.TUTORIAL:         drawTutorial();        break;
+        case GS.FEATURE_TUTORIAL: drawFeatureTutorial(); break;
+        case GS.LOVE_LETTER:      drawLoveLetter();      break;
+        case GS.CHEST_UNLOCK:     drawChestUnlock();     break;
+    }
+
+    requestAnimationFrame(loop);
+}
+
+// ════════════════════════════════════════════════════════════
+//  INIT
+// ════════════════════════════════════════════════════════════
+loadProgress();
+applyTheme(1);
+updateHUD();
+loop();
+</script>
+</body>
+</html>
